@@ -173,25 +173,16 @@ ArchSocket ArchNetworkBSD::acceptSocket(ArchSocket s, ArchNetAddress *addr)
 {
   assert(s != nullptr);
 
-  // if user passed nullptr in addr then use scratch space
-  ArchNetAddress dummy;
-  if (addr == nullptr) {
-    addr = &dummy;
+  auto newSocket = std::make_unique<ArchSocketImpl>();
+  std::unique_ptr<ArchNetAddressImpl> peer;
+  if (addr) {
+    *addr = nullptr;
+    peer = std::make_unique<ArchNetAddressImpl>();
   }
 
-  // create new socket and address
-  auto *newSocket = new ArchSocketImpl;
-  *addr = new ArchNetAddressImpl;
-
-  // accept on socket
-  auto len = ((*addr)->m_len);
-  int fd = accept(s->m_fd, TYPED_ADDR(struct sockaddr, (*addr)), &len);
-  (*addr)->m_len = len;
+  int fd = accept(s->m_fd, peer ? TYPED_ADDR(struct sockaddr, peer) : nullptr, peer ? &peer->m_len : nullptr);
   if (fd == -1) {
     int err = errno;
-    delete newSocket;
-    delete *addr;
-    *addr = nullptr;
     if (err == EAGAIN) {
       return nullptr;
     }
@@ -206,9 +197,6 @@ ArchSocket ArchNetworkBSD::acceptSocket(ArchSocket s, ArchNetAddress *addr)
 #endif
   } catch (...) {
     close(fd);
-    delete newSocket;
-    delete *addr;
-    *addr = nullptr;
     throw;
   }
 
@@ -216,12 +204,9 @@ ArchSocket ArchNetworkBSD::acceptSocket(ArchSocket s, ArchNetAddress *addr)
   newSocket->m_fd = fd;
   newSocket->m_refCount = 1;
 
-  // discard address if not requested
-  if (addr == &dummy) {
-    ARCH->closeAddr(dummy);
-  }
-
-  return newSocket;
+  if (addr)
+    *addr = peer.release();
+  return newSocket.release();
 }
 
 bool ArchNetworkBSD::connectSocket(ArchSocket s, ArchNetAddress addr)
@@ -573,21 +558,25 @@ std::string ArchNetworkBSD::addrToString(ArchNetAddress addr)
 
   switch (getAddrFamily(addr)) {
   case INet: {
-    char strAddr[INET_ADDRSTRLEN];
+    char strAddr[INET_ADDRSTRLEN]{};
     const auto *ipAddr = TYPED_ADDR(struct sockaddr_in, addr);
     {
       std::scoped_lock lock{m_mutex};
-      inet_ntop(AF_INET, &ipAddr->sin_addr, strAddr, INET_ADDRSTRLEN);
+      if (!inet_ntop(AF_INET, &ipAddr->sin_addr, strAddr, sizeof(strAddr))) {
+        throwError(errno);
+      }
     }
     return strAddr;
   }
 
   case INet6: {
-    char strAddr[INET6_ADDRSTRLEN];
+    char strAddr[INET6_ADDRSTRLEN]{};
     const auto *ipAddr = TYPED_ADDR(struct sockaddr_in6, addr);
     {
       std::scoped_lock lock{m_mutex};
-      inet_ntop(AF_INET6, &ipAddr->sin6_addr, strAddr, INET6_ADDRSTRLEN);
+      if (!inet_ntop(AF_INET6, &ipAddr->sin6_addr, strAddr, sizeof(strAddr))) {
+        throwError(errno);
+      }
     }
     return strAddr;
   }

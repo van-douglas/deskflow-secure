@@ -168,6 +168,48 @@ void ClipboardTests::unMarshalText()
   clipboard.close();
 }
 
+void ClipboardTests::unMarshalWithoutOwnership()
+{
+  struct UnavailableClipboard final : IClipboard
+  {
+    bool open(Time) const override
+    {
+      return true;
+    }
+    bool empty() override
+    {
+      return false;
+    }
+    void add(Format, const std::string &) override
+    {
+      QFAIL("Added data without clipboard ownership");
+    }
+    void close() const override
+    {
+      ++closes;
+    }
+    Time getTime() const override
+    {
+      return 0;
+    }
+    bool has(Format) const override
+    {
+      return false;
+    }
+    std::string get(Format) const override
+    {
+      return {};
+    }
+    mutable int closes = 0;
+  } clipboard;
+
+  QByteArray bytes;
+  QDataStream out(&bytes, QIODevice::WriteOnly);
+  out << quint32(1) << quint32(IClipboard::Format::Text) << quint32(1) << quint8('x');
+  IClipboard::unmarshall(&clipboard, bytes.toStdString(), 0);
+  QCOMPARE(clipboard.closes, 1);
+}
+
 void ClipboardTests::unMarshalLongerText()
 {
   Clipboard clipboard;

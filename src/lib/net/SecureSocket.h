@@ -68,6 +68,7 @@ public:
 private:
   // SSL
   void initContext(bool server);
+  void startHandshake(bool server);
   bool createSSL();
   void freeSSL();
   int secureAccept(int s);

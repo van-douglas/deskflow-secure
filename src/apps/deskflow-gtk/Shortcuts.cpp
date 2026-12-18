@@ -94,7 +94,7 @@ struct Recording
               result.appendKey(Qt::Key_Alt, Qt::AltModifier);
             if (mods & GDK_SHIFT_MASK)
               result.appendKey(Qt::Key_Shift, Qt::ShiftModifier);
-            if (mods & (GDK_META_MASK | GDK_SUPER_MASK))
+            if ((mods & GDK_META_MASK) || (mods & GDK_SUPER_MASK))
               result.appendKey(Qt::Key_Meta, Qt::MetaModifier);
             if (!result.appendKey(storedKey(key), 0) || !result.valid())
               return true;
@@ -194,7 +194,7 @@ ReadAction actionEditor(GtkWidget *box, const QStringList &computers, const Acti
 }
 
 void editShortcut(
-    GtkWidget *parent, const std::shared_ptr<HotkeyList> &draft, int index, const QStringList &names,
+    GtkWidget *parent, const std::shared_ptr<HotkeyList> &draft, qsizetype index, const QStringList &names,
     std::function<void()> done
 )
 {
@@ -219,7 +219,7 @@ void editShortcut(
   on(add, "clicked", append);
   if (create)
     append();
-  on(form.apply, "clicked", [=] {
+  on(form.apply, "clicked", [=, done = std::move(done)] {
     auto &list = *draft;
     Hotkey result;
     result.setKeySequence(*shortcut.sequence);
@@ -227,7 +227,7 @@ void editShortcut(
       alert(parent, "No shortcut recorded", "Select Record and press the keys to use.");
       return;
     }
-    for (int i = 0; i < list.size(); ++i) {
+    for (qsizetype i = 0; i < list.size(); ++i) {
       if (i != index && list[i].text() == result.text()) {
         alert(parent, "Shortcut already used", "Add another action to the existing shortcut.");
         return;
@@ -250,9 +250,9 @@ void editShortcut(
       return;
     }
     if (create)
-      list.append(result);
+      list.append(std::move(result));
     else
-      list[index] = result;
+      list[index] = std::move(result);
     done();
     adw_dialog_close(form.dialog);
   });
@@ -264,7 +264,7 @@ void populate(GtkWidget *parent, GtkWidget *items, const std::shared_ptr<HotkeyL
   if (auto *old = gtk_widget_get_first_child(items))
     gtk_box_remove(GTK_BOX(items), old);
   auto *list = group(items, "Server shortcuts", "Shortcuts work while this computer shares its keyboard and mouse.");
-  for (int i = 0; i < draft->size(); ++i) {
+  for (qsizetype i = 0; i < draft->size(); ++i) {
     const auto &key = draft->at(i);
     const auto count = key.actions().size();
     const bool mouse = key.keySequence().isMouseButton();

@@ -40,7 +40,6 @@ private:
   ArchSocket m_socket;
   bool m_readable;
   bool m_writable;
-  void *m_arg;
 };
 
 template <class T>

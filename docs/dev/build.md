@@ -49,7 +49,18 @@ cmake --build build/gtk
 
 Both interfaces use the same settings, screen layouts, shortcuts and pairings. Keep `deskflow-core` beside `deskflow`. GTK and libadwaita draw the interface. The shared controller uses Qt Core and Network, and the Linux core also uses Qt DBus and Qt Gui for platform integration and image handling. A GTK build with `-DBUILD_TESTS=OFF` skips Qt Test and LinguistTools.
 
-Run `ctest --test-dir build/gtk/src/unittests --output-on-failure` to repeat the tests. The GTK tests exercise the pairing dialogs and process lifecycle when a GTK display is available. On a headless machine with Xvfb, use `xvfb-run -a build/gtk/src/unittests/gui/gtk/GtkTests`. The test process uses a temporary profile and Deskflow's IPC server without capturing input.
+Run `ctest --test-dir build/gtk/src/unittests --output-on-failure` to repeat the tests. The GTK tests use a temporary profile and a test core that runs Deskflow's IPC server without capturing input. They exercise pairing in both roles, cancellation, restart, permission changes and revocation.
+
+With no display, GtkTests skips the interactive cases. To require those cases on a headless Linux machine, install Xvfb, xauth and a font, then run the same display setup as the Arch CI job.
+
+```sh
+DESKFLOW_TEST_REQUIRE_GTK_DISPLAY=1 DESKFLOW_TEST_ISOLATED_X11=1 \
+  GTK_A11Y=none GDK_BACKEND=x11 \
+  GSK_RENDERER=cairo GDK_DISABLE=gl,vulkan GSETTINGS_BACKEND=memory \
+  xvfb-run -a ctest --test-dir build/gtk/src/unittests -R '^(GtkTests|XWindowsClipboardTests)$' --output-on-failure
+```
+
+Set `DESKFLOW_TEST_ISOLATED_X11=1` only inside a disposable display. The X11 ownership test replaces the primary selection on that display.
 
 ### Windows Configuration
 

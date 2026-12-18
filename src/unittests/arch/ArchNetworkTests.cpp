@@ -13,6 +13,10 @@
 #include <QTcpSocket>
 #include <QTest>
 
+#ifdef Q_OS_UNIX
+#include <netinet/in.h>
+#endif
+
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -353,6 +357,39 @@ private Q_SLOTS:
     QCOMPARE(ARCH->getAddrPort(original), 1);
     QVERIFY(!ARCH->isEqualAddr(original, copy.get()));
   }
+
+#ifdef Q_OS_UNIX
+  void acceptSocket_optionalPeerAddress()
+  {
+    NumericAddresses addresses("127.0.0.1");
+    QVERIFY(!addresses.get().empty());
+    Socket listener(ARCH->newSocket(AddressFamily::INet, IArchNetwork::SocketType::Stream));
+    ARCH->bindSocket(listener.get(), addresses.get().front());
+    ARCH->listenOnSocket(listener.get());
+    sockaddr_in local{};
+    socklen_t length = sizeof(local);
+    QCOMPARE(getsockname(listener->m_fd, reinterpret_cast<sockaddr *>(&local), &length), 0);
+
+    for (bool withAddress : {false, true}) {
+      ArchNetAddress peer = nullptr;
+      auto *output = withAddress ? &peer : nullptr;
+      QVERIFY(!ARCH->acceptSocket(listener.get(), output));
+      QVERIFY(!peer);
+      QTcpSocket client;
+      client.setProxy(QNetworkProxy::NoProxy);
+      client.connectToHost(QHostAddress::LocalHost, ntohs(local.sin_port));
+      QVERIFY(client.waitForConnected(kTimeoutMs));
+      Socket accepted(ARCH->acceptSocket(listener.get(), output));
+      Address remote(peer);
+      QVERIFY(accepted);
+      QCOMPARE(bool(remote), withAddress);
+      if (withAddress) {
+        QCOMPARE(ARCH->addrToString(remote.get()), std::string("127.0.0.1"));
+        QCOMPARE(ARCH->getAddrPort(remote.get()), client.localPort());
+      }
+    }
+  }
+#endif
 
   void pollSocket_zeroEntriesAndZeroTimeout_returnsZero()
   {

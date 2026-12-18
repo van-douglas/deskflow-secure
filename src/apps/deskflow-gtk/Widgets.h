@@ -6,6 +6,7 @@
 #include <QStringList>
 #include <adwaita.h>
 #include <functional>
+#include <utility>
 
 namespace deskflow::gtk {
 

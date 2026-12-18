@@ -70,7 +70,7 @@ AdwDialog *pairingDialog(
       adw_dialog_close(form.dialog);
     }
   });
-  on(form.dialog, "closed", [finished, result] { finished(*result); });
+  on(form.dialog, "closed", [finished = std::move(finished), result] { finished(*result); });
   adw_dialog_set_focus(form.dialog, server ? name : code);
   return form.dialog;
 }
@@ -149,7 +149,7 @@ void Window::showPeers(GtkWidget *body, bool clients)
   if (db.peers().isEmpty())
     row(list, nullptr, "No pairings yet");
   for (auto it = db.peers().cbegin(); it != db.peers().cend(); ++it) {
-    const auto digest = it.key();
+    const auto &digest = it.key();
     const auto name = QString::fromStdString(it->identity);
     auto *peer =
         row(list, "computer-symbolic", name,

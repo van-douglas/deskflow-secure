@@ -2,8 +2,12 @@
 // SPDX-License-Identifier: GPL-2.0-only WITH LicenseRef-OpenSSL-Exception
 
 #include "base/Log.h"
+#include "common/Settings.h"
 #include "deskflow/ipc/CoreIpcServer.h"
+#include "net/PeerTrust.h"
 #include <QCoreApplication>
+#include <QDir>
+#include <QFile>
 
 int main(int argc, char **argv)
 {
@@ -12,6 +16,20 @@ int main(int argc, char **argv)
   deskflow::core::ipc::CoreIpcServer server(nullptr);
   QObject::connect(&server, &deskflow::core::ipc::IpcServer::stopProcessRequested, &app, &QCoreApplication::quit);
   server.listen();
-  server.broadcastCommand("connectionState", app.arguments().value(1) == "server" ? "Listening" : "Connected");
+  const bool sharing = app.arguments().value(1) == "server";
+  QFile peer(QDir::temp().filePath("pairing-request"));
+  if (peer.open(QIODevice::ReadOnly)) {
+    const auto request = peer.readAll();
+    const auto digest = QString::fromLatin1(request.left(64));
+    const auto endpoint = QString::fromUtf8(QByteArray::fromHex(request.mid(65)));
+    const auto path = sharing ? Settings::tlsTrustedClientsDb() : Settings::tlsTrustedServersDb();
+    deskflow::PeerTrust trust;
+    if (!trust.load(path + ".paired.json") || !trust.lookup(digest, endpoint)) {
+      server.broadcastCommand("connectionState", sharing ? "Listening" : "Connecting");
+      server.broadcastCommand("peerFingerprint", QString::fromLatin1(request));
+      return app.exec();
+    }
+  }
+  server.broadcastCommand("connectionState", sharing ? "Listening" : "Connected");
   return app.exec();
 }

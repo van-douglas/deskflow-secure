@@ -129,6 +129,7 @@ protected:
 
 private:
   void init();
+  void refreshJob();
 
   void sendConnectionFailedEvent(const char *);
   void onConnected();

@@ -21,6 +21,7 @@ private Q_SLOTS:
   void dispatchEvent_noTypeHandler_dispatchesUnknownHandler();
   void dispatchEvent_handlerRemovesItself_keepsHandlerAliveUntilReturn();
   void waitForReady_loopSignalledBeforeWait_returns();
+  void addEvent_duringStartup_deliversInOrder();
 
 private:
   Arch m_arch;

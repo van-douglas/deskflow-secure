@@ -5,6 +5,7 @@
 #include "Window.h"
 #include "net/SecureUtils.h"
 
+#include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -14,6 +15,8 @@ namespace {
 
 GtkWidget *find(GtkWidget *widget, GType type, const char *title)
 {
+  if (!widget)
+    return nullptr;
   if (G_TYPE_CHECK_INSTANCE_TYPE(widget, type)) {
     const char *value = nullptr;
     if (ADW_IS_PREFERENCES_ROW(widget))
@@ -29,6 +32,15 @@ GtkWidget *find(GtkWidget *widget, GType type, const char *title)
     if (auto *match = find(child, type, title))
       return match;
   return nullptr;
+}
+
+bool clickButton(GtkWidget *root, const char *title)
+{
+  auto *button = find(root, GTK_TYPE_BUTTON, title);
+  if (!button || !gtk_widget_get_sensitive(button))
+    return false;
+  g_signal_emit_by_name(button, "clicked");
+  return true;
 }
 
 // Exercise the same GLib event loop used by the GTK application.
@@ -58,8 +70,16 @@ private Q_SLOTS:
     for (const auto *key : {"XDG_CONFIG_HOME", "XDG_STATE_HOME", "TMPDIR"})
       qputenv(key, m_temp.path().toUtf8());
     Settings::setValue(Settings::Core::ComputerName, "studio");
-    if (!gtk_init_check())
+    Settings::setValue(Settings::Gui::AutoUpdateCheck, false);
+    Settings::setValue(Settings::Gui::AutoStartCore, false);
+    if (!gtk_init_check()) {
+      QVERIFY2(!qEnvironmentVariableIsSet("DESKFLOW_TEST_REQUIRE_GTK_DISPLAY"), "GTK could not open the test display");
       return;
+    }
+    QVERIFY(QDir().mkpath(Settings::tlsDir()));
+    deskflow::generatePemSelfSignedCert(
+        Settings::value(Settings::Security::Certificate).toString(), deskflow::KeyStorage::OwnerOnlyFile
+    );
     adw_init();
     g_object_set(gtk_settings_get_default(), "gtk-enable-animations", false, nullptr);
     m_app = adw_application_new("org.deskflow.GtkTests", G_APPLICATION_NON_UNIQUE);
@@ -166,14 +186,102 @@ private Q_SLOTS:
     gtk_window_destroy(GTK_WINDOW(parent));
   }
 
+  void pairingSession_data()
+  {
+    QTest::addColumn<bool>("server");
+    QTest::newRow("pair-client") << true;
+    QTest::newRow("pair-server") << false;
+  }
+
+  void pairingSession()
+  {
+    if (!m_app)
+      QSKIP("No GTK display");
+    QFETCH(bool, server);
+    const QByteArray remote(32, 'b');
+    const auto digest = remote.toHex().toUpper();
+    const QByteArray endpoint = server ? "" : "[studio.local]:24800";
+    const auto name = server ? QStringLiteral("guest") : QString::fromLatin1(endpoint);
+    const auto path = (server ? Settings::tlsTrustedClientsDb() : Settings::tlsTrustedServersDb()) + ".paired.json";
+    QFile request(m_temp.filePath("pairing-request"));
+    QVERIFY(request.open(QIODevice::WriteOnly | QIODevice::NewOnly));
+    const auto message = digest + ':' + endpoint.toHex();
+    QCOMPARE(request.write(message), message.size());
+    request.close();
+    const auto removeRequest = qScopeGuard([&] { request.remove(); });
+    Settings::setValue(Settings::Core::CoreMode, server ? Settings::Server : Settings::Client);
+    Settings::setValue(Settings::Client::RemoteHost, "studio.local");
+    Window window(GTK_APPLICATION(m_app));
+    auto *root = GTK_WIDGET(gtk_application_get_active_window(GTK_APPLICATION(m_app)));
+    QVERIFY(root);
+    auto dialog = [root] {
+      return GTK_WIDGET(adw_application_window_get_visible_dialog(ADW_APPLICATION_WINDOW(root)));
+    };
+    auto prompt = [&] { return find(dialog(), ADW_TYPE_ENTRY_ROW, "Other computer’s 20-character code"); };
+    const auto *start = server ? "Start Sharing" : "Connect";
+    QVERIFY(clickButton(root, start));
+    QVERIFY(waitUntil(prompt));
+
+    if (server) {
+      // Restart the core while the first request is pending. A new session must
+      // present a new prompt without approving or rate-limiting the old one.
+      gtk_editable_set_text(GTK_EDITABLE(prompt()), "old session");
+      QVERIFY(clickButton(root, "Restart sharing"));
+      QVERIFY(waitUntil([&] { return prompt() && text(prompt()).isEmpty(); }));
+    } else {
+      QVERIFY(clickButton(dialog(), "Cancel"));
+      QVERIFY(waitUntil([&] { return !dialog() && find(root, GTK_TYPE_BUTTON, start); }));
+      QVERIFY(clickButton(root, start));
+      QVERIFY(waitUntil(prompt));
+    }
+    QVERIFY(!QFile::exists(path));
+    auto *identity = find(dialog(), ADW_TYPE_ENTRY_ROW, server ? "Exact client name" : "Server endpoint");
+    QVERIFY(identity);
+    if (server)
+      gtk_editable_set_text(GTK_EDITABLE(identity), name.toUtf8());
+    else
+      QCOMPARE(text(identity), name);
+    auto *clip = find(dialog(), ADW_TYPE_SWITCH_ROW, "Allow clipboard sharing");
+    QVERIFY(clip);
+    adw_switch_row_set_active(ADW_SWITCH_ROW(clip), true);
+    gtk_editable_set_text(GTK_EDITABLE(prompt()), deskflow::PeerTrust::verificationCode(remote).toUtf8());
+    QVERIFY(clickButton(dialog(), "Pair"));
+    QVERIFY(waitUntil([&] { return !dialog() && find(root, GTK_TYPE_LABEL, server ? "Listening" : "Connected"); }));
+    deskflow::PeerTrust db;
+    QVERIFY(db.load(path));
+    const auto *grant = db.lookup(digest, name);
+    QVERIFY(grant && !grant->keyboard && grant->clipboard);
+    QVERIFY(clickButton(root, "Stop"));
+    QVERIFY(waitUntil([&] { return find(root, GTK_TYPE_BUTTON, start); }));
+
+    g_action_group_activate_action(G_ACTION_GROUP(m_app), "identity", nullptr);
+    auto *peer = find(dialog(), ADW_TYPE_ACTION_ROW, name.toUtf8());
+    QVERIFY(peer);
+    adw_action_row_activate(ADW_ACTION_ROW(peer));
+    auto *keys = find(dialog(), ADW_TYPE_SWITCH_ROW, "Allow keyboard");
+    clip = find(dialog(), ADW_TYPE_SWITCH_ROW, "Allow clipboard");
+    QVERIFY(keys && clip && !active(keys) && active(clip));
+    adw_switch_row_set_active(ADW_SWITCH_ROW(keys), true);
+    adw_switch_row_set_active(ADW_SWITCH_ROW(clip), false);
+    QVERIFY(clickButton(dialog(), "Save"));
+    QVERIFY(waitUntil([&] { return find(dialog(), ADW_TYPE_ACTION_ROW, name.toUtf8()); }));
+    QVERIFY(db.load(path));
+    grant = db.lookup(digest, name);
+    QVERIFY(grant && grant->keyboard && !grant->clipboard);
+    QVERIFY(clickButton(peer, "Forget pairing"));
+    QVERIFY(clickButton(dialog(), "Forget"));
+    QVERIFY(waitUntil([&] { return db.load(path) && db.peers().isEmpty(); }));
+    adw_dialog_force_close(ADW_DIALOG(dialog()));
+    QVERIFY(waitUntil([&] { return !dialog(); }));
+    window.quit();
+    QVERIFY(waitUntil([&] { return !gtk_application_get_windows(GTK_APPLICATION(m_app)); }));
+  }
+
   void lifecycle()
   {
     if (!m_app)
       QSKIP("No GTK display");
-    QVERIFY(QDir().mkpath(Settings::tlsDir()));
-    deskflow::generatePemSelfSignedCert(
-        Settings::value(Settings::Security::Certificate).toString(), deskflow::KeyStorage::OwnerOnlyFile
-    );
+    Settings::setValue(Settings::Core::CoreMode, Settings::Server);
     Window window(GTK_APPLICATION(m_app));
     auto *root = GTK_WIDGET(gtk_application_get_active_window(GTK_APPLICATION(m_app)));
     QVERIFY(root);
@@ -184,13 +292,7 @@ private Q_SLOTS:
       adw_dialog_force_close(visible());
       QVERIFY(waitUntil([&] { return !visible(); }));
     }
-    auto click = [&](const char *title) {
-      auto *button = find(GTK_WIDGET(visible()), GTK_TYPE_BUTTON, title);
-      if (!button)
-        return false;
-      g_signal_emit_by_name(button, "clicked");
-      return true;
-    };
+    auto click = [&](const char *title) { return clickButton(GTK_WIDGET(visible()), title); };
     auto *layout = find(root, ADW_TYPE_ACTION_ROW, "Screen layout");
     QVERIFY(layout);
     for (bool save : {false, true}) {

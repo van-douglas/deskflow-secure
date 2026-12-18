@@ -26,12 +26,13 @@ void IClipboard::unmarshall(IClipboard *clipboard, const std::string_view &data,
   const char *const end = index + data.size();
 
   if (clipboard->open(time)) {
-    // clear existing data
-    clipboard->empty();
+    const auto close = qScopeGuard([&] { clipboard->close(); });
+    if (!clipboard->empty()) {
+      return;
+    }
 
     if (end - index < 4) {
       LOG_ERR("clipboard unmarshall: truncated header");
-      clipboard->close();
       return;
     }
     // read the number of formats
@@ -64,14 +65,11 @@ void IClipboard::unmarshall(IClipboard *clipboard, const std::string_view &data,
       // then one of them will get a format >= TotalFormats here.
       if (format < static_cast<uint32_t>(Format::TotalFormats)) {
         std::string item(index, size);
+        const auto wipe = qScopeGuard([&] { deskflow::wipeString(item); });
         clipboard->add(static_cast<Format>(format), item);
-        deskflow::wipeString(item);
       }
       index += size;
     }
-
-    // done
-    clipboard->close();
   }
 }
 

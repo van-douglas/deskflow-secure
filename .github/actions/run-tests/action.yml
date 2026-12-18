@@ -20,12 +20,17 @@ runs:
       env:
         QT_QPA_PLATFORM: offscreen
       run: |
-        ctest --test-dir  "build/src/unittests" --output-on-failure
-        result=$?
-
-        if [ $result -ne 0 ]; then
-          echo "Unit tests failed with code: $result" >> "$GITHUB_STEP_SUMMARY"
+        runner=()
+        if [[ -x build/src/unittests/gui/gtk/GtkTests ]]; then
+          runner=(xvfb-run -a)
+          export DESKFLOW_TEST_REQUIRE_GTK_DISPLAY=1 DESKFLOW_TEST_ISOLATED_X11=1 GTK_A11Y=none GDK_BACKEND=x11
+          export GSK_RENDERER=cairo GDK_DISABLE=gl,vulkan GSETTINGS_BACKEND=memory
         fi
+        "${runner[@]}" ctest --test-dir build/src/unittests --output-on-failure || {
+          result=$?
+          echo "Unit tests failed with code: $result" >> "$GITHUB_STEP_SUMMARY"
+          exit "$result"
+        }
       shell: bash
       continue-on-error: true
 

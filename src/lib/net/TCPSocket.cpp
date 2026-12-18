@@ -57,7 +57,7 @@ TCPSocket::TCPSocket(IEventQueue *events, SocketMultiplexer *socketMultiplexer, 
   // socket starts in connected state
   init();
   onConnected();
-  setJob(newJob());
+  refreshJob();
 }
 
 TCPSocket::~TCPSocket()
@@ -162,7 +162,7 @@ void TCPSocket::write(const void *buffer, uint32_t n)
 
   // make sure we're waiting to write
   if (wasEmpty) {
-    setJob(newJob());
+    refreshJob();
   }
 }
 
@@ -196,7 +196,7 @@ void TCPSocket::shutdownInput()
     }
   }
   if (useNewJob) {
-    setJob(newJob());
+    refreshJob();
   }
 }
 
@@ -222,7 +222,7 @@ void TCPSocket::shutdownOutput()
     }
   }
   if (useNewJob) {
-    setJob(newJob());
+    refreshJob();
   }
 }
 
@@ -258,8 +258,8 @@ void TCPSocket::connect(const NetworkAddress &addr)
 
     try {
       if (ARCH->connectSocket(m_socket, addr.getAddress())) {
-        sendEvent(EventTypes::DataSocketConnected);
         onConnected();
+        sendEvent(EventTypes::DataSocketConnected);
       } else {
         // connection is in progress
         m_writable = true;
@@ -268,7 +268,7 @@ void TCPSocket::connect(const NetworkAddress &addr)
       throw SocketConnectException(e.what());
     }
   }
-  setJob(newJob());
+  refreshJob();
 }
 
 void TCPSocket::init()
@@ -356,6 +356,18 @@ TCPSocket::JobResult TCPSocket::doWrite()
   }
 
   return JobResult::Retry;
+}
+
+void TCPSocket::refreshJob()
+{
+  // Snapshot the socket flags and buffer state together. Release the mutex
+  // before waiting for the multiplexer, whose thread also takes this mutex.
+  ISocketMultiplexerJob *job;
+  {
+    Lock lock(&m_mutex);
+    job = newJob();
+  }
+  setJob(job);
 }
 
 void TCPSocket::setJob(ISocketMultiplexerJob *job)
@@ -479,8 +491,8 @@ ISocketMultiplexerJob *TCPSocket::serviceConnecting(ISocketMultiplexerJob *job, 
   }
 
   if (write) {
-    sendEvent(EventTypes::DataSocketConnected);
     onConnected();
+    sendEvent(EventTypes::DataSocketConnected);
     return newJob();
   }
 

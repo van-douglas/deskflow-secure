@@ -6,9 +6,6 @@
 
 #include "LogLevelTests.h"
 
-#include <QFile>
-#include <QSignalSpy>
-
 #include "common/LogLevel.h"
 
 void LogLevelTests::checkLogLevels_Valid()
@@ -28,6 +25,22 @@ void LogLevelTests::checkLogLevels_Invalid()
   QCOMPARE(LogLevel::fromOption(QStringLiteral("deBug3")), LogLevel::Level::Info);
   QCOMPARE(LogLevel::fromOption(QStringLiteral("infomatic")), LogLevel::Level::Info);
   QCOMPARE(LogLevel::fromOption(QStringLiteral("warn")), LogLevel::Level::Info);
+}
+
+void LogLevelTests::integerLevels()
+{
+  const auto options = LogLevel::logLevelOptions();
+  const auto names = LogLevel::logLevelNames();
+  QCOMPARE(options.size(), names.size());
+  const int count = static_cast<int>(options.size());
+  for (int level = 0; level < count; ++level) {
+    QCOMPARE(LogLevel::toOption(level), options.at(level));
+    QCOMPARE(LogLevel::toString(level), names.at(level));
+  }
+  for (int level : {-1, count, count + 1}) {
+    QVERIFY(LogLevel::toOption(level).isEmpty());
+    QVERIFY(LogLevel::toString(level).isEmpty());
+  }
 }
 
 QTEST_MAIN(LogLevelTests)

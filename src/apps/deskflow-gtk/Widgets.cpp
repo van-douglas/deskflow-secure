@@ -160,7 +160,7 @@ void confirm(
       dialog, "accept", destructive ? ADW_RESPONSE_DESTRUCTIVE : ADW_RESPONSE_SUGGESTED
   );
   adw_alert_dialog_set_close_response(dialog, "cancel");
-  on<const char *>(dialog, "response", [accept](const char *response) {
+  on<const char *>(dialog, "response", [accept = std::move(accept)](const char *response) {
     if (g_str_equal(response, "accept"))
       accept();
   });

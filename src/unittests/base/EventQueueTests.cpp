@@ -11,6 +11,8 @@
 #include <QTest>
 
 #include <memory>
+#include <thread>
+#include <vector>
 
 void EventQueueTests::initTestCase()
 {
@@ -62,6 +64,27 @@ void EventQueueTests::waitForReady_loopSignalledBeforeWait_returns()
   events.loop();
 
   events.waitForReady();
+}
+
+void EventQueueTests::addEvent_duringStartup_deliversInOrder()
+{
+  EventQueue events;
+  std::vector<EventTypes> received;
+  events.addHandler(EventTypes::Unknown, this, [&](const Event &event) { received.push_back(event.getType()); });
+  constexpr int count = 128;
+  events.addEvent(Event(EventTypes::ClientConnected, this));
+  std::thread producer([&] {
+    for (int i = 0; i < count; ++i)
+      events.addEvent(Event(EventTypes::ClientDisconnected, this));
+    events.waitForReady();
+    events.addEvent(Event(EventTypes::Quit));
+  });
+  events.loop();
+  producer.join();
+  QCOMPARE(received.size(), count + 1);
+  QCOMPARE(received.front(), EventTypes::ClientConnected);
+  for (size_t i = 1; i < received.size(); ++i)
+    QCOMPARE(received[i], EventTypes::ClientDisconnected);
 }
 
 QTEST_MAIN(EventQueueTests)

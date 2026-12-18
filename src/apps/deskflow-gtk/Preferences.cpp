@@ -60,7 +60,8 @@ void Window::preferences()
     if (!bind.isEmpty() && !interfaces.contains(bind))
       interfaces.prepend(bind);
     interfaces.prepend("All interfaces");
-    auto *interface = choice(network, "Listen on", interfaces, bind.isEmpty() ? 0 : interfaces.indexOf(bind));
+    const int current = bind.isEmpty() ? 0 : static_cast<int>(interfaces.indexOf(bind));
+    auto *interface = choice(network, "Listen on", interfaces, current);
     auto *protocol = choice(network, "Protocol", {"Synergy", "Barrier"}, static_cast<int>(Settings::networkProtocol()));
     writes.append([=] {
       Settings::setValue(Core::Interface, selected(interface) == 0 ? QString() : interfaces.value(selected(interface)));

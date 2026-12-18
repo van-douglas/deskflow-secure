@@ -94,16 +94,27 @@ ISocketMultiplexerJob *SecureSocket::newJob()
 
 void SecureSocket::secureConnect()
 {
-  setJob(new TSocketMultiplexerMethodJob<SecureSocket>(
-      this, &SecureSocket::serviceConnect, getSocket(), isReadable(), isWritable()
-  ));
+  startHandshake(false);
 }
 
 void SecureSocket::secureAccept()
 {
-  setJob(new TSocketMultiplexerMethodJob<SecureSocket>(
-      this, &SecureSocket::serviceAccept, getSocket(), isReadable(), isWritable()
-  ));
+  startHandshake(true);
+}
+
+void SecureSocket::startHandshake(bool server)
+{
+  ISocketMultiplexerJob *job;
+  {
+    Lock lock(&getMutex());
+    if (!getSocket() || !isConnected()) {
+      LOG_DEBUG("disregarding stale connect event");
+      return;
+    }
+    const auto method = server ? &SecureSocket::serviceAccept : &SecureSocket::serviceConnect;
+    job = new TSocketMultiplexerMethodJob<SecureSocket>(this, method, getSocket(), isReadable(), isWritable());
+  }
+  setJob(job);
 }
 
 TCPSocket::JobResult SecureSocket::doRead()
@@ -396,14 +407,12 @@ int SecureSocket::secureAccept(int socket)
     // Historically a 1s sleep let any failed handshake DoS all clients.
     LOG_ERR("failed to accept secure socket");
     m_secureReady = false;
-    retry = 0;
     return -1; // Fail
   }
 
   // If not fatal and no retry, state is good
   if (retry == 0) {
     if (!verifyCertFingerprint(Settings::tlsTrustedClientsDb())) {
-      retry = 0;
       disconnect();
       return -1; // Fail
     }
@@ -458,7 +467,6 @@ int SecureSocket::secureConnect(int socket)
 
   if (isFatal()) {
     LOG_ERR("failed to connect secure socket");
-    retry = 0;
     return -1;
   }
 
@@ -469,7 +477,6 @@ int SecureSocket::secureConnect(int socket)
     return 0;
   }
 
-  retry = 0;
   if (verifyCertFingerprint(Settings::tlsTrustedServersDb())) {
     LOG_INFO("connected to secure socket");
     if (!showCertificate()) {
@@ -694,9 +701,5 @@ ISocketMultiplexerJob *SecureSocket::serviceAccept(ISocketMultiplexerJob *const,
 
 void SecureSocket::handleTCPConnected(const Event &)
 {
-  if (getSocket() == nullptr) {
-    LOG_DEBUG("disregarding stale connect event");
-    return;
-  }
   secureConnect();
 }

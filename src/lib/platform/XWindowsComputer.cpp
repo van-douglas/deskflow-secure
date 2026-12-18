@@ -357,9 +357,9 @@ bool XWindowsComputer::setClipboard(ClipboardID id, const IClipboard *clipboard)
     if (!m_clipboard[id]->open(timestamp)) {
       return false;
     }
-    m_clipboard[id]->empty();
+    const bool owned = m_clipboard[id]->empty();
     m_clipboard[id]->close();
-    return true;
+    return owned;
   }
 }
 
@@ -1497,7 +1497,6 @@ void XWindowsComputer::onMouseMove(const XMotionEvent &xmotion)
         break;
       }
     } while (!xevent.xany.send_event);
-    cntr = 0;
   } else if (m_isOnComputer) {
     // motion on primary computer
     sendEvent(EventTypes::PrimaryComputerMotionOnPrimary, MotionInfo::alloc(m_xCursor, m_yCursor));
@@ -1703,7 +1702,7 @@ KeyID XWindowsComputer::mapKeyFromX(XKeyEvent *event) const
     if (status == XBufferOverflow) {
       // not enough space.  grow buffer and try again.
       buffer = new char[n];
-      n = XmbLookupString(m_ic, event, buffer, n, &keysym, &status);
+      XmbLookupString(m_ic, event, buffer, n, &keysym, &status);
       delete[] buffer;
     }
 
@@ -1939,16 +1938,10 @@ bool XWindowsComputer::detectXI2()
 #ifdef HAVE_XI2
 void XWindowsComputer::selectXIRawMotion()
 {
-  XIEventMask mask;
-
-  mask.deviceid = XIAllDevices;
-  mask.mask_len = XIMaskLen(XI_RawMotion);
-  mask.mask = (unsigned char *)calloc(mask.mask_len, sizeof(char));
-  mask.deviceid = XIAllMasterDevices;
-  memset(mask.mask, 0, 2);
+  unsigned char events[XIMaskLen(XI_RawMotion)]{};
+  XIEventMask mask{XIAllMasterDevices, sizeof(events), events};
   XISetMask(mask.mask, XI_RawKeyRelease);
   XISetMask(mask.mask, XI_RawMotion);
   XISelectEvents(m_display, DefaultRootWindow(m_display), &mask, 1);
-  free(mask.mask);
 }
 #endif

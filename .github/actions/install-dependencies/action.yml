@@ -56,6 +56,7 @@ runs:
             elif [ "$DISTRO" == "arch" ]; then
               pacman -Syu --noconfirm base-devel cmake ninja \
                 gcc openssl libsecret libxtst libxkbfile libei libportal libxkbcommon-x11 \
+                gtk4 libadwaita xorg-server-xvfb xorg-xauth ttf-dejavu \
                 qt6-base qt6-tools qt6-svg qt6-translations qt6-declarative help2man doxygen graphviz rsync libxkbcommon libxinerama libxrandr
             else
               echo "Unknown like"

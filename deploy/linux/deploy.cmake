@@ -27,6 +27,11 @@ install(
 )
 
 # Prepare PKGBUILD for Arch Linux
+if(BUILD_GTK_GUI)
+  set(GUI_PACKAGES "'gtk4>=4.12' 'libadwaita>=1.5'")
+else()
+  set(GUI_PACKAGES "qt6-svg qt6-translations")
+endif()
 configure_file(
   ${MY_DIR}/arch/PKGBUILD.in
   ${CMAKE_BINARY_DIR}/PKGBUILD
@@ -35,7 +40,9 @@ configure_file(
 
 set(CPACK_DEBIAN_PACKAGE_SECTION "utils")
 set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
-set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "qt6-svg-plugins")
+if(NOT BUILD_GTK_GUI)
+  set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "qt6-svg-plugins")
+endif()
 set(CPACK_RPM_PACKAGE_LICENSE "GPLv2")
 set(CPACK_RPM_PACKAGE_GROUP "Applications/System")
 

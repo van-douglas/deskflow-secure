@@ -1,0 +1,242 @@
+// SPDX-FileCopyrightText: (C) 2026 Deskflow Developers
+// SPDX-License-Identifier: GPL-2.0-only WITH LicenseRef-OpenSSL-Exception
+
+#include "Pairing.h"
+#include "Window.h"
+
+#include "gui/TlsUtility.h"
+#include "net/SecureUtils.h"
+
+namespace deskflow::gtk {
+
+static QString trustFile(bool clients)
+{
+  return (clients ? Settings::tlsTrustedClientsDb() : Settings::tlsTrustedServersDb()) + ".paired.json";
+}
+
+static void fingerprint(GtkWidget *box, const char *title, const QByteArray &digest)
+{
+  auto *block = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+  gtk_box_append(GTK_BOX(box), block);
+  label(block, title, "heading");
+  auto *hash = label(block, formatSSLFingerprintColumns(digest), "monospace");
+  gtk_label_set_selectable(GTK_LABEL(hash), true);
+}
+
+static void verificationCode(GtkWidget *box, const QByteArray &digest)
+{
+  auto *block = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
+  gtk_box_append(GTK_BOX(box), block);
+  label(block, "This computer’s verification code", "heading");
+  auto *code = label(block, PeerTrust::verificationCode(digest), "title-2");
+  gtk_widget_add_css_class(code, "monospace");
+  gtk_label_set_selectable(GTK_LABEL(code), true);
+}
+
+AdwDialog *pairingDialog(
+    const QByteArray &local, const QByteArray &remote, const QString &endpoint,
+    std::function<void(std::optional<PeerPermissions>)> finished
+)
+{
+  const bool server = endpoint.isEmpty();
+  Form form(server ? "Pair Client" : "Pair Server", "Pair", 570, 670);
+  label(form.body, "Compare both fingerprints directly on the other computer before pairing.");
+  auto *hashes = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 14);
+  gtk_box_set_homogeneous(GTK_BOX(hashes), true);
+  gtk_box_append(GTK_BOX(form.body), hashes);
+  fingerprint(hashes, "Server fingerprint", server ? local : remote);
+  fingerprint(hashes, "Client fingerprint", server ? remote : local);
+  verificationCode(form.body, local);
+  auto *fields = group(form.body);
+  auto *name = entry(fields, server ? "Exact client name" : "Server endpoint", endpoint);
+  gtk_editable_set_editable(GTK_EDITABLE(name), server);
+  auto *code = entry(fields, "Other computer’s 20-character code");
+  auto *permissions = group(form.body, "Permissions");
+  auto *keys = toggle(permissions, server ? "Send keystrokes to client" : "Accept keystrokes from server", false);
+  auto *clipboard = toggle(permissions, "Allow clipboard sharing", false);
+  const auto expected = PeerTrust::verificationCode(remote);
+  auto valid = [=] {
+    return local.size() == 32 && !expected.isEmpty() && text(code).toUpper() == expected &&
+           (server ? validName(text(name)) : text(name) == endpoint);
+  };
+  auto update = [=] { gtk_widget_set_sensitive(form.apply, valid()); };
+  on(name, "changed", update);
+  on(code, "changed", update);
+  update();
+  auto result = std::make_shared<std::optional<PeerPermissions>>();
+  on(form.apply, "clicked", [=] {
+    if (valid()) {
+      *result = PeerPermissions{text(name).toStdString(), active(keys), active(clipboard)};
+      adw_dialog_close(form.dialog);
+    }
+  });
+  on(form.dialog, "closed", [finished, result] { finished(*result); });
+  adw_dialog_set_focus(form.dialog, server ? name : code);
+  return form.dialog;
+}
+
+void Window::pair(const QString &message, quint64 generation)
+{
+  const bool clients = m_core.mode() == Settings::Server;
+  if (m_quitting || m_pairing || m_fingerprint.size() != 32 || !m_core.isCurrentIpcSession(generation) ||
+      (clients && m_declined.isValid() && m_declined.elapsed() < 30000))
+    return;
+  const auto digest = message.left(64).toUpper();
+  const auto endpoint = QString::fromUtf8(QByteArray::fromHex(message.mid(65).toLatin1()));
+  if (clients != endpoint.isEmpty())
+    return;
+  const auto path = trustFile(clients);
+  PeerTrust db;
+  if (!db.load(path) || db.lookup(digest, endpoint))
+    return;
+  present();
+  m_pairing = pairingDialog(
+      m_fingerprint, QByteArray::fromHex(digest.toLatin1()), endpoint,
+      [this, clients, path, digest, generation](auto permissions) {
+        m_pairing = nullptr;
+        if (m_quitting || !m_core.isCurrentIpcSession(generation) || clients != (m_core.mode() == Settings::Server))
+          return;
+        if (!permissions) {
+          if (clients)
+            m_declined.start();
+          else {
+            m_stopping = true;
+            m_core.stop(Settings::Desktop);
+          }
+          return;
+        }
+        PeerTrust current;
+        if (!current.load(path) || !current.pair(digest, *permissions) || !current.save(path)) {
+          alert(
+              m_window, "Pairing failed",
+              "Check the pairing file. Forget any previous pairing for this name or certificate before trying again."
+          );
+          return;
+        }
+        if (!clients)
+          restartIfRunning();
+      }
+  );
+  adw_dialog_present(m_pairing, m_window);
+}
+
+bool Window::ensureIdentity()
+{
+  const auto path = Settings::value(Settings::Security::Certificate).toString();
+  if (!QFile::exists(path))
+    gui::TlsUtility::generateCertificate();
+  m_fingerprint = gui::TlsUtility::certFingerprint();
+  update();
+  if (!m_fingerprint.isEmpty())
+    return true;
+  alert(
+      m_window, "Ed25519 identity required",
+      "Unlock the system credential store and check the certificate path in Preferences. Back up an expired or legacy "
+      "certificate before replacing it in Identity and Pairings."
+  );
+  return false;
+}
+
+void Window::showPeers(GtkWidget *body, bool clients)
+{
+  const auto path = trustFile(clients);
+  PeerTrust db;
+  auto *list = group(body, clients ? "Paired clients" : "Paired servers");
+  if (!db.load(path)) {
+    row(list, "dialog-warning-symbolic", "Cannot read pairings", path);
+    return;
+  }
+  if (db.peers().isEmpty())
+    row(list, nullptr, "No pairings yet");
+  for (auto it = db.peers().cbegin(); it != db.peers().cend(); ++it) {
+    const auto digest = it.key();
+    const auto name = QString::fromStdString(it->identity);
+    auto *peer =
+        row(list, "computer-symbolic", name,
+            QString("Mouse%1%2").arg(it->keyboard ? ", keyboard" : "", it->clipboard ? ", clipboard" : ""));
+    auto *forget = iconButton("user-trash-symbolic", "Forget pairing");
+    adw_action_row_add_suffix(ADW_ACTION_ROW(peer), forget);
+    on(forget, "clicked", [=, this] {
+      confirm(
+          m_window, "Forget " + name + "?", "This computer will need to pair again. Active connections will restart.",
+          "Forget",
+          [=, this] {
+            PeerTrust current;
+            if (!current.load(path) || !current.revoke(digest) || !current.save(path)) {
+              alert(m_window, "Cannot forget pairing", "Check the pairing file and its permissions.");
+              return;
+            }
+            adw_preferences_group_remove(ADW_PREFERENCES_GROUP(list), peer);
+            restartIfRunning();
+          },
+          true
+      );
+    });
+    gtk_list_box_row_set_activatable(GTK_LIST_BOX_ROW(peer), true);
+    on(peer, "activated", [=, this] {
+      PeerTrust saved;
+      if (!saved.load(path) || !saved.lookup(digest, name)) {
+        alert(m_window, "Pairing changed", "Reopen Identity and Pairings to see the current permissions.");
+        return;
+      }
+      const auto grants = *saved.lookup(digest, name);
+      Form form("Pairing Permissions", "Save", 460, 440);
+      fingerprint(form.body, name.toUtf8(), QByteArray::fromHex(digest.toLatin1()));
+      auto *permissions = group(form.body);
+      auto *keys = toggle(permissions, "Allow keyboard", grants.keyboard);
+      auto *clip = toggle(permissions, "Allow clipboard", grants.clipboard);
+      on(form.apply, "clicked", [=, this] {
+        PeerTrust current;
+        if (!current.load(path) || !current.lookup(digest, name) || !current.revoke(digest) ||
+            !current.pair(digest, {grants.identity, active(keys), active(clip)}) || !current.save(path)) {
+          alert(m_window, "Cannot save permissions", "Check the pairing file and its permissions.");
+          return;
+        }
+        setSubtitle(
+            peer, QString("Mouse%1%2").arg(active(keys) ? ", keyboard" : "", active(clip) ? ", clipboard" : "")
+        );
+        adw_dialog_close(form.dialog);
+        restartIfRunning();
+      });
+      adw_dialog_present(form.dialog, m_window);
+    });
+  }
+}
+
+void Window::identity()
+{
+  Form form("Identity and Pairings", nullptr, 500, 630);
+  if (!m_fingerprint.isEmpty()) {
+    verificationCode(form.body, m_fingerprint);
+    fingerprint(form.body, "This computer’s SHA-256 fingerprint", m_fingerprint);
+  }
+  const bool exists = QFile::exists(Settings::value(Settings::Security::Certificate).toString());
+  auto *generate = gtk_button_new_with_label(exists ? "Replace Certificate…" : "Create Certificate");
+  gtk_widget_set_halign(generate, GTK_ALIGN_CENTER);
+  gtk_widget_set_sensitive(generate, !busy() && Settings::isWritable());
+  gtk_box_append(GTK_BOX(form.body), generate);
+  on(generate, "clicked", [this, exists, form] {
+    auto create = [this, form] {
+      if (!gui::TlsUtility::generateCertificate()) {
+        alert(
+            m_window, "Cannot create certificate", "Unlock the system credential store and check the certificate path."
+        );
+        return;
+      }
+      refreshSettings();
+      adw_dialog_close(form.dialog);
+    };
+    if (exists)
+      confirm(
+          m_window, "Replace this certificate?", "Other computers must forget this identity and pair again.", "Replace",
+          create, true
+      );
+    else
+      create();
+  });
+  showPeers(form.body, true);
+  showPeers(form.body, false);
+  adw_dialog_present(form.dialog, m_window);
+}
+
+} // namespace deskflow::gtk

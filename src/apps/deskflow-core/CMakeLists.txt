@@ -36,8 +36,11 @@ target_link_libraries(
   platform
   server
   app
-  Qt6::Widgets
   ${libs})
+
+if(NOT BUILD_GTK_GUI)
+  target_link_libraries(${target} Qt6::Widgets)
+endif()
 
 install(
   TARGETS ${target}

@@ -125,7 +125,7 @@ void ComputerSetupView::startDrag(Qt::DropActions)
   if (pData == nullptr)
     return;
 
-  const QPixmap &pixmap = model()->computer(indexes[0]).pixmap();
+  const auto pixmap = indexes[0].data(Qt::DecorationRole).value<QPixmap>();
   auto *pDrag = new QDrag(this);
   pDrag->setPixmap(pixmap);
   pDrag->setMimeData(pData);

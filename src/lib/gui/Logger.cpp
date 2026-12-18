@@ -9,7 +9,6 @@
 
 #include <QDateTime>
 #include <QDir>
-#include <QMessageBox>
 #include <QTime>
 
 #if defined(Q_OS_WIN)

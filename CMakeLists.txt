@@ -23,6 +23,7 @@ endif()
 
 #Project level options
 option(BUILD_INSTALLER "Build installer" ON)
+option(BUILD_TESTS "Build tests" ON)
 option(ENABLE_COVERAGE "Enable test coverage" OFF)
 if(UNIX)
   if(APPLE)
@@ -170,8 +171,28 @@ set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/lib")
 # prevents issues when used with glib for libportal
 add_definitions(-DQT_NO_KEYWORDS)
 
+if(UNIX AND NOT APPLE)
+  find_package(PkgConfig REQUIRED)
+  if(NOT DEFINED BUILD_GTK_GUI OR BUILD_GTK_GUI)
+    set(gtk_dependencies "gtk4>=4.12" "libadwaita-1>=1.5")
+    if(BUILD_GTK_GUI)
+      pkg_check_modules(GTK REQUIRED IMPORTED_TARGET ${gtk_dependencies})
+    else()
+      pkg_check_modules(GTK QUIET IMPORTED_TARGET ${gtk_dependencies})
+    endif()
+  endif()
+  option(BUILD_GTK_GUI "Use the native GTK 4 interface" ${GTK_FOUND})
+elseif(BUILD_GTK_GUI)
+  message(FATAL_ERROR "The GTK interface is supported on Linux and BSD.")
+endif()
+
 #Find and setup Qt
-find_package(Qt6 ${REQUIRED_QT_VERSION} REQUIRED COMPONENTS Core Widgets Network)
+find_package(Qt6 ${REQUIRED_QT_VERSION} REQUIRED COMPONENTS Core Gui Network)
+if(BUILD_GTK_GUI)
+  message(STATUS "Building Deskflow with the GTK 4 interface")
+else()
+  find_package(Qt6 ${REQUIRED_QT_VERSION} REQUIRED COMPONENTS Widgets)
+endif()
 if(UNIX AND NOT APPLE)
     find_package(Qt6 ${REQUIRED_QT_VERSION} REQUIRED COMPONENTS DBus)
 endif()
@@ -238,7 +259,9 @@ endif()
 add_subdirectory(docs)
 
 # build translations before source, I18N unit tests fail if they are missing
-add_subdirectory(translations)
+if(NOT BUILD_GTK_GUI OR BUILD_TESTS)
+  add_subdirectory(translations)
+endif()
 
 add_subdirectory(src)
 

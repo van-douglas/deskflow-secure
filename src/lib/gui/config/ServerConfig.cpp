@@ -11,8 +11,7 @@
 #include "common/Hotkey.h"
 #include "common/Settings.h"
 
-#include <QAbstractButton>
-#include <QPushButton>
+#include <QFile>
 
 using enum ComputerConfig::SwitchCorner;
 using enum ComputerConfig::Fix;
@@ -29,8 +28,6 @@ static const struct
     {0, 1, "down"},
 
 };
-
-const int serverDefaultIndex = 7;
 
 ServerConfig::ServerConfig(int columns, int rows) : m_computers(columns), m_columns(columns), m_rows(rows)
 {
@@ -110,13 +107,15 @@ void ServerConfig::recall()
   m_columns = Settings::value(Settings::Server::GridWidth).toInt();
   m_rows = Settings::value(Settings::Server::GridHeight).toInt();
 
-  // we need to know the number of columns and rows before we can set up
-  // ourselves
+  if (m_columns < 1 || m_rows < 1 || m_columns > 100 || m_rows > 100) {
+    m_columns = kServerGridWidth;
+    m_rows = kServerGridHeight;
+  }
+  m_computers = ComputerList(m_columns);
   setupComputers();
 
   int numComputers = settings().beginReadArray("screens");
-  Q_ASSERT(numComputers <= computers().size());
-  for (int i = 0; i < numComputers; i++) {
+  for (int i = 0; i < numComputers && i < computers().size(); i++) {
     settings().setArrayIndex(i);
     computers()[i].loadSettings(settings());
     if (getServerName() == computers()[i].name()) {
@@ -248,18 +247,35 @@ bool ServerConfig::computerExists(const QString &computerName) const
   return isExists;
 }
 
-void ServerConfig::addClient(const QString &clientName)
+bool ServerConfig::ensureServer()
 {
-  int serverIndex = -1;
-  const auto computerName = Settings::value(Settings::Core::ComputerName).toString();
+  const auto name = getServerName();
+  if (name.isEmpty())
+    return false;
 
-  if (findComputerName(computerName, serverIndex)) {
-    m_computers[serverIndex].markAsServer();
-  } else {
-    fixNoServer(computerName, serverIndex);
+  for (auto &computer : m_computers) {
+    if (computer.name() == name) {
+      computer.markAsServer();
+      return true;
+    }
   }
 
-  m_computers.addComputerByPriority(Computer(clientName));
+  auto &center = m_computers[(m_rows / 2) * m_columns + m_columns / 2];
+  Computer local(name);
+  local.markAsServer();
+  if (center.isNull())
+    center = local;
+  else if (!isFull())
+    m_computers.addComputerToFirstEmpty(local);
+  else
+    return false;
+  return true;
+}
+
+void ServerConfig::addClient(const QString &clientName)
+{
+  if (ensureServer())
+    m_computers.addComputerByPriority(Computer(clientName));
 }
 
 void ServerConfig::setConfigFile(const QString &configFile) const
@@ -270,32 +286,6 @@ void ServerConfig::setConfigFile(const QString &configFile) const
 void ServerConfig::setUseExternalConfig(bool useExternalConfig) const
 {
   Settings::setValue(Settings::Server::ExternalConfig, useExternalConfig);
-}
-
-bool ServerConfig::findComputerName(const QString &name, int &index)
-{
-  bool found = false;
-  for (int i = 0; i < computers().size(); i++) {
-    if (!computers()[i].isNull() && computers()[i].name().compare(name) == 0) {
-      index = i;
-      found = true;
-      break;
-    }
-  }
-  return found;
-}
-
-bool ServerConfig::fixNoServer(const QString &name, int &index)
-{
-  bool fixed = false;
-  if (computers()[serverDefaultIndex].isNull()) {
-    m_computers[serverDefaultIndex].setName(name);
-    m_computers[serverDefaultIndex].markAsServer();
-    index = serverDefaultIndex;
-    fixed = true;
-  }
-
-  return fixed;
 }
 
 QSettingsProxy &ServerConfig::settings()

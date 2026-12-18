@@ -1,0 +1,138 @@
+// SPDX-FileCopyrightText: (C) 2026 Deskflow Developers
+// SPDX-License-Identifier: GPL-2.0-only WITH LicenseRef-OpenSSL-Exception
+
+#include "Window.h"
+
+#include "common/LogLevel.h"
+#include "gui/TlsUtility.h"
+
+namespace deskflow::gtk {
+
+void Window::preferences()
+{
+  using Core = Settings::Core;
+  using Server = struct Settings::Server;
+  using Client = struct Settings::Client;
+  using Gui = Settings::Gui;
+  using Log = Settings::Log;
+
+  Form form("Preferences", "Save", 540, 650);
+  // Keep edits in the dialog until Save, including changes to dependent fields.
+  QList<std::function<void()>> writes;
+  auto flag = [&](GtkWidget *section, const char *title, const QString &key) {
+    auto *field = toggle(section, title, Settings::value(key).toBool());
+    writes.append([=] { Settings::setValue(key, active(field)); });
+    return field;
+  };
+  auto spin = [&](GtkWidget *section, const char *title, const QString &key, double min, double max, double step = 1.) {
+    auto *field = number(section, title, Settings::value(key).toDouble(), min, max, step);
+    writes.append([=] {
+      const auto value = adw_spin_row_get_value(ADW_SPIN_ROW(field));
+      Settings::setValue(key, step < 1 ? QVariant(value) : QVariant(static_cast<int>(value)));
+    });
+    return field;
+  };
+  auto edit = [&](GtkWidget *section, const char *title, const QString &key) {
+    auto *field = entry(section, title, Settings::value(key).toString());
+    writes.append([=] { Settings::setValue(key, text(field).trimmed()); });
+    return field;
+  };
+  auto depend = [](GtkWidget *toggle, GtkWidget *widget) {
+    g_object_bind_property(toggle, "active", widget, "sensitive", G_BINDING_SYNC_CREATE);
+  };
+
+  auto *general = group(form.body, "General");
+  flag(general, "Start sharing when Deskflow opens", Gui::AutoStartCore);
+  if (canHide()) {
+    auto *background = flag(general, "Keep sharing when the window closes", Gui::RunInBackground);
+    setSubtitle(background, "Open Deskflow again to restore the window. Quit stops sharing.");
+  }
+  flag(general, "Prevent sleep while sharing", Core::PreventSleep);
+  flag(general, "Show version in window title", Gui::ShowVersionInTitle);
+  flag(general, "Check for updates on startup", Gui::AutoUpdateCheck);
+  flag(general, "Hide missing keyboard layout warnings", Gui::IgnoreMissingKeyboardLayouts);
+
+  auto *network = group(form.body, "Connection");
+  spin(network, "Port", Core::Port, 1, 65535);
+  if (server()) {
+    auto interfaces = gui::NetworkMonitor::validAddresses();
+    const auto bind = Settings::value(Core::Interface).toString();
+    if (!bind.isEmpty() && !interfaces.contains(bind))
+      interfaces.prepend(bind);
+    interfaces.prepend("All interfaces");
+    auto *interface = choice(network, "Listen on", interfaces, bind.isEmpty() ? 0 : interfaces.indexOf(bind));
+    auto *protocol = choice(network, "Protocol", {"Synergy", "Barrier"}, static_cast<int>(Settings::networkProtocol()));
+    writes.append([=] {
+      Settings::setValue(Core::Interface, selected(interface) == 0 ? QString() : interfaces.value(selected(interface)));
+      Settings::setValue(Server::Protocol, networkProtocolToOption(static_cast<NetworkProtocol>(selected(protocol))));
+    });
+    auto *heartbeat = flag(network, "Send heartbeats", Server::EnableHeartbeat);
+    depend(heartbeat, spin(network, "Heartbeat interval (ms)", Server::Heartbeat, 1000, 30000, 1000));
+    auto *sharing = group(form.body, "Clipboard", "Each paired computer also needs clipboard permission.");
+    auto *clipboard = flag(sharing, "Share clipboard", Server::EnableClipboard);
+    depend(clipboard, spin(sharing, "Size limit (MiB)", Server::ClipboardSize, 1, 10000));
+    auto *switching = group(form.body, "Switching computers");
+    auto *delay = flag(switching, "Wait at the screen edge", Server::EnableSwitchDelay);
+    depend(delay, spin(switching, "Delay (ms)", Server::SwitchDelay, 10, 10000, 10));
+    auto *tap = flag(switching, "Require a double tap at the edge", Server::EnableSwitchDoubleTap);
+    depend(tap, spin(switching, "Double tap interval (ms)", Server::SwitchDoubleTap, 10, 10000, 10));
+    flag(switching, "Use relative mouse movements", Server::RelativeMouseMoves);
+    flag(switching, "Lock pointer to this computer at startup", Server::DefaultLockToComputerState);
+    flag(switching, "Disable pointer locking", Server::DisableLockToComputer);
+    flag(switching, "Keep foreground window on Windows", Server::Win32KeepForeground);
+  } else {
+    flag(network, "Use adaptive connection retries", Client::DynamicConnectionRetry);
+    auto *input = group(form.body, "Keyboard and mouse");
+    flag(input, "Synchronize keyboard layouts", Client::LanguageSync);
+    flag(input, "Invert vertical scrolling", Client::InvertYScroll);
+    spin(input, "Vertical scroll speed", Client::YScrollScale, 0.1, 10, 0.1);
+    flag(input, "Invert horizontal scrolling", Client::InvertXScroll);
+    spin(input, "Horizontal scroll speed", Client::XScrollScale, 0.1, 10, 0.1);
+  }
+  auto *security = group(form.body, "Identity");
+  auto *cert = edit(security, "Certificate path", Settings::Security::Certificate);
+  browse(cert);
+  gtk_widget_set_sensitive(cert, !busy());
+  auto *logging = group(form.body, "Logging");
+  auto *level = choice(
+      logging, "Log level", LogLevel::logLevelNames(), static_cast<int>(LogLevel::fromOption(Settings::logLevelText()))
+  );
+  auto *file = flag(logging, "Save log to file", Log::ToFile);
+  auto *path = edit(logging, "Log file", Log::File);
+  browse(path, true);
+  depend(file, path);
+  auto *commands = group(form.body, "Local commands", "Only enable commands you trust.");
+  auto *enter = flag(commands, "Run when the pointer enters", Core::EnableEnterCommand);
+  depend(enter, edit(commands, "Enter command", Core::ComputerEnterCommand));
+  auto *leave = flag(commands, "Run when the pointer leaves", Core::EnableExitCommand);
+  depend(leave, edit(commands, "Exit command", Core::ComputerExitCommand));
+
+  on(form.apply, "clicked", [=, this] {
+    const auto certificate = text(cert).trimmed();
+    if (!QDir::isAbsolutePath(certificate) ||
+        (certificate != Settings::value(Settings::Security::Certificate).toString() && QFile::exists(certificate) &&
+         !gui::TlsUtility::isCertValid(certificate))) {
+      alert(m_window, "Invalid certificate path", "Choose an Ed25519 certificate or an unused absolute path.");
+      return;
+    }
+    if (active(file) && !QDir::isAbsolutePath(text(path).trimmed())) {
+      alert(m_window, "Invalid log file", "Choose an absolute path for the log file.");
+      return;
+    }
+    const bool clipboard = Settings::value(Server::EnableClipboard).toBool();
+    for (const auto &write : writes)
+      write();
+    if (clipboard != Settings::value(Server::EnableClipboard).toBool()) {
+      Settings::setValue(Server::XdpRestoreToken, QString());
+      Settings::setValue(Server::XdpClipboardRetried, false);
+    }
+    Settings::setValue(Log::Level, LogLevel::toOption(selected(level)));
+    Settings::save(false);
+    adw_dialog_close(form.dialog);
+    refreshSettings();
+    restartIfRunning();
+  });
+  adw_dialog_present(form.dialog, m_window);
+}
+
+} // namespace deskflow::gtk

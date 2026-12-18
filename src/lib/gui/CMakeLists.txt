@@ -13,22 +13,14 @@ if(APPLE)
   )
 endif()
 
+# The configuration, process and IPC code is shared by both interfaces.
 add_library(${target} STATIC
-  ${platform_sources}
-  ComputerSetupModel.cpp
-  ComputerSetupModel.h
   Diagnostic.cpp
   Diagnostic.h
   FileTail.cpp
   FileTail.h
   Logger.cpp
   Logger.h
-  MainWindow.cpp
-  MainWindow.h
-  MainWindow.ui
-  Messages.cpp
-  Messages.h
-  StyleUtils.h
   TlsUtility.cpp
   TlsUtility.h
   VersionChecker.cpp
@@ -44,6 +36,28 @@ add_library(${target} STATIC
   core/CoreProcess.h
   core/NetworkMonitor.cpp
   core/NetworkMonitor.h
+  ipc/IpcClient.cpp
+  ipc/IpcClient.h
+  ipc/DaemonIpcClient.cpp
+  ipc/DaemonIpcClient.h
+  ipc/CoreIpcClient.cpp
+  ipc/CoreIpcClient.h
+)
+target_link_libraries(${target} PUBLIC common net)
+if(BUILD_GTK_GUI)
+  return()
+endif()
+
+target_sources(${target} PRIVATE
+  ${platform_sources}
+  ComputerSetupModel.cpp
+  ComputerSetupModel.h
+  MainWindow.cpp
+  MainWindow.h
+  MainWindow.ui
+  Messages.cpp
+  Messages.h
+  StyleUtils.h
   dialogs/AboutDialog.cpp
   dialogs/AboutDialog.h
   dialogs/AboutDialog.ui
@@ -69,12 +83,6 @@ add_library(${target} STATIC
   dialogs/SettingsDialog.cpp
   dialogs/SettingsDialog.h
   dialogs/SettingsDialog.ui
-  ipc/IpcClient.cpp
-  ipc/IpcClient.h
-  ipc/DaemonIpcClient.cpp
-  ipc/DaemonIpcClient.h
-  ipc/CoreIpcClient.cpp
-  ipc/CoreIpcClient.h
   validators/AliasValidator.cpp
   validators/AliasValidator.h
   validators/ComputerDuplicationsValidator.cpp
@@ -119,8 +127,6 @@ add_library(${target} STATIC
 
 target_link_libraries(${target}
   PUBLIC
-    common
     platform
-    net
     Qt6::Widgets
 )

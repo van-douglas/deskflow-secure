@@ -520,7 +520,10 @@ void CoreProcess::stop(std::optional<ProcessMode> processModeOption)
     m_coreIpcClient = nullptr;
   }
 
-  if (m_processState == ProcessState::Starting) {
+  if (m_processState == ProcessState::RetryPending) {
+    m_retryTimer.stop();
+    setProcessState(ProcessState::Stopped);
+  } else if (m_processState == ProcessState::Starting) {
     qDebug("core process is starting, cancelling");
     setProcessState(ProcessState::Stopped);
   } else if (m_processState != ProcessState::Stopped) {

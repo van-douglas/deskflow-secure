@@ -78,6 +78,7 @@ public:
     inline static const auto AutoUpdateCheck = QStringLiteral("gui/enableUpdateCheck");
     inline static const auto UpdateCheckUrl = QStringLiteral("gui/updateCheckUrl");
     inline static const auto CloseReminder = QStringLiteral("gui/closeReminder");
+    inline static const auto RunInBackground = QStringLiteral("gui/runInBackground");
     inline static const auto CloseToTray = QStringLiteral("gui/closeToTray");
     inline static const auto LogExpanded = QStringLiteral("gui/logExpanded");
     inline static const auto SymbolicTrayIcon = QStringLiteral("gui/symbolicTrayIcon");
@@ -307,6 +308,7 @@ private:
     , Gui::UpdateCheckUrl
     , Gui::CloseReminder
     , Gui::CloseToTray
+    , Gui::RunInBackground
     , Gui::LogExpanded
     , Gui::SymbolicTrayIcon
     , Gui::ShownFirstConnectedMessage
@@ -336,6 +338,7 @@ private:
   // When checking the default values this list contains the ones that default to false.
   inline static const QStringList m_defaultFalseValues = {
       Gui::Autohide
+    , Gui::RunInBackground
     , Gui::AutoStartCore
     , Gui::ShownFirstConnectedMessage
     , Gui::ShownServerFirstStartMessage

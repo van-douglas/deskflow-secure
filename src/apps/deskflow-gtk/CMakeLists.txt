@@ -1,0 +1,24 @@
+# SPDX-FileCopyrightText: (C) 2026 Deskflow Developers
+# SPDX-License-Identifier: MIT
+
+set(target deskflow)
+set(CMAKE_AUTOMOC OFF)
+set(CMAKE_AUTOUIC OFF)
+set(CMAKE_AUTORCC OFF)
+
+add_library(deskflow-gtk STATIC
+  Window.cpp
+  Widgets.cpp
+  Layout.cpp
+  Pairing.cpp
+  Preferences.cpp
+  Shortcuts.cpp
+)
+target_link_libraries(deskflow-gtk PUBLIC gui PkgConfig::GTK)
+target_include_directories(deskflow-gtk PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+
+add_executable(${target} main.cpp)
+target_link_libraries(${target} PRIVATE deskflow-gtk)
+add_dependencies(${target} deskflow-core)
+install(TARGETS ${target} RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+generate_app_man(${target} "${CMAKE_PROJECT_DESCRIPTION} \\(GTK\\)")

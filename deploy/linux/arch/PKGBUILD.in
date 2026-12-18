@@ -34,8 +34,7 @@ depends=(
   libxtst
   'openssl>=3.5'
   qt6-base
-  qt6-svg
-  qt6-translations
+  @GUI_PACKAGES@
 )
 
 options=('!debug')

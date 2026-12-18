@@ -23,6 +23,7 @@ Deskflow supports the following CMake options:
 |         Option           |            Description                  |   Default Value    | Additional requirements |
 :-------------------------:|:---------------------------------------:|:------------------:|:-----------------------:|
 | BUILD_DEV_DOCS           | Build development documentation         | OFF                | `Doxygen` |
+| BUILD_GTK_GUI            | Build the GTK interface on Linux or BSD | ON when available  | GTK 4.12+, libadwaita 1.5+ |
 | BUILD_INSTALLER          | Build installers/packages               | ON                 | |
 | BUILD_TESTS              | Build unit tests and legacy tests       | ON                 | |
 | BUILD_X11_SUPPORT        | Build X11 backend (Linux and BSD only)  | ON                 | `x11 libs`|
@@ -35,6 +36,20 @@ Deskflow supports the following CMake options:
 
 Example cmake configuration:
 `cmake -S. -Bbuild -DCMAKE_INSTALL_PREFIX=<INSTALLPREFIX>`
+
+### GTK on Linux and BSD
+
+Install the GTK 4 and libadwaita development packages alongside the core dependencies above. On Arch Linux the packages are `gtk4` and `libadwaita`. CMake detects them through `pkg-config` when you first configure a build directory. Use `-DBUILD_GTK_GUI=ON` to require GTK or `-DBUILD_GTK_GUI=OFF` to select Qt Widgets.
+
+```sh
+cmake -S . -B build/gtk -G Ninja -DBUILD_GTK_GUI=ON -DCMAKE_BUILD_TYPE=Release
+cmake --build build/gtk
+./build/gtk/bin/deskflow
+```
+
+Both interfaces use the same settings, screen layouts, shortcuts and pairings. Keep `deskflow-core` beside `deskflow`. GTK and libadwaita draw the interface. The shared controller uses Qt Core and Network, and the Linux core also uses Qt DBus and Qt Gui for platform integration and image handling. A GTK build with `-DBUILD_TESTS=OFF` skips Qt Test and LinguistTools.
+
+Run `ctest --test-dir build/gtk/src/unittests --output-on-failure` to repeat the tests. The GTK tests exercise the pairing dialogs and process lifecycle when a GTK display is available. On a headless machine with Xvfb, use `xvfb-run -a build/gtk/src/unittests/gui/gtk/GtkTests`. The test process uses a temporary profile and Deskflow's IPC server without capturing input.
 
 ### Windows Configuration
 

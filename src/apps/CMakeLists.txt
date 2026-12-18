@@ -49,4 +49,8 @@ endif()
 
 add_subdirectory(deskflow-core)
 add_subdirectory(deskflow-daemon) #Only used on windows
-add_subdirectory(deskflow-gui)
+if(BUILD_GTK_GUI)
+  add_subdirectory(deskflow-gtk)
+else()
+  add_subdirectory(deskflow-gui)
+endif()

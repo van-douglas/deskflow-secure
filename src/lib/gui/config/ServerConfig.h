@@ -37,10 +37,23 @@ public:
     return m_computers;
   }
 
-  //
-  // New methods
-  //
+  int columns() const
+  {
+    return m_columns;
+  }
+  bool ensureServer();
+
   const HotkeyList &hotkeys() const
+  {
+    return m_Hotkeys;
+  }
+
+  ComputerList &computers()
+  {
+    return m_computers;
+  }
+
+  HotkeyList &hotkeys()
   {
     return m_Hotkeys;
   }
@@ -61,10 +74,6 @@ private:
   void recall();
   void setupComputers();
   QSettingsProxy &settings();
-  ComputerList &computers()
-  {
-    return m_computers;
-  }
   void setComputers(const ComputerList &computers)
   {
     m_computers = computers;
@@ -75,13 +84,7 @@ private:
   }
   void setConfigFile(const QString &configFile) const;
   void setUseExternalConfig(bool useExternalConfig) const;
-  HotkeyList &hotkeys()
-  {
-    return m_Hotkeys;
-  }
   int adjacentComputerIndex(int idx, int deltaColumn, int deltaRow) const;
-  bool findComputerName(const QString &name, int &index);
-  bool fixNoServer(const QString &name, int &index);
 
 private:
   HotkeyList m_Hotkeys;

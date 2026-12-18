@@ -14,6 +14,13 @@ set (${CMAKE_PROJECT_NAME}_TRS
   ${CMAKE_PROJECT_NAME}_ko.ts
 )
 
+if(BUILD_GTK_GUI)
+  # Only I18NTests needs the Qt catalogs. Do not update or install them.
+  qt_add_translation(TRS deskflow_en.ts ${deskflow_TRS})
+  add_custom_target(app_translations ALL DEPENDS ${TRS})
+  return()
+endif()
+
 set(TR_OPTIONS -no-ui-lines -locations none -silent)
 if(CLEAN_TRS)
   list(APPEND TR_OPTIONS -no-obsolete)

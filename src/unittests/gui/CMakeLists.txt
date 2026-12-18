@@ -11,6 +11,11 @@ create_test(
   WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/src/lib/gui"
 )
 
+if(BUILD_GTK_GUI)
+  add_subdirectory(gtk)
+  return()
+endif()
+
 create_test(
   NAME PairingTests
   DEPENDS gui

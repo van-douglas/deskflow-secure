@@ -50,7 +50,7 @@ QVariant ComputerSetupModel::data(const QModelIndex &index, int role) const
 
   switch (role) {
   case Qt::DecorationRole:
-    return computer(index).pixmap();
+    return QIcon::fromTheme("video-display").pixmap(QSize(96, 96));
 
   case Qt::ToolTipRole:
     return QString(tr("<center>Computer: <b>%1</b></center>"

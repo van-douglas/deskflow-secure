@@ -13,9 +13,8 @@
 #include "common/KeyboardModifier.h"
 #include "common/QSettingsProxy.h"
 
-#include <QIcon>
+#include <QDataStream>
 #include <QList>
-#include <QPixmap>
 #include <QString>
 #include <QStringList>
 
@@ -44,10 +43,6 @@ class Computer : public ComputerConfig
 public:
   explicit Computer(const QString &name = QString());
 
-  [[nodiscard]] const QPixmap &pixmap() const
-  {
-    return m_Pixmap;
-  }
   [[nodiscard]] const QString &name() const
   {
     return m_Name;
@@ -114,14 +109,35 @@ public:
 
   bool operator==(const Computer &computer) const;
 
+  void setAliases(const QStringList &aliases)
+  {
+    m_Aliases = aliases;
+  }
+
+  void setModifier(const KeyboardModifier m, const int n)
+  {
+    m_Modifiers[static_cast<int8_t>(m)] = n;
+  }
+
+  void setSwitchCorner(const SwitchCorner c, const bool on)
+  {
+    m_SwitchCorners[static_cast<int8_t>(c)] = on;
+  }
+
+  void setSwitchCornerSize(const int val)
+  {
+    m_SwitchCornerSize = val;
+  }
+
+  void setFix(const Fix f, const bool on)
+  {
+    m_Fixes[static_cast<int8_t>(f)] = on;
+  }
+
 protected:
   QStringList &aliases()
   {
     return m_Aliases;
-  }
-  void setModifier(const KeyboardModifier m, const int n)
-  {
-    m_Modifiers[static_cast<int8_t>(m)] = n;
   }
   QList<int> &modifiers()
   {
@@ -131,21 +147,9 @@ protected:
   {
     m_Aliases.append(alias);
   }
-  void setSwitchCorner(const SwitchCorner c, const bool on)
-  {
-    m_SwitchCorners[static_cast<int8_t>(c)] = on;
-  }
   QList<bool> &switchCorners()
   {
     return m_SwitchCorners;
-  }
-  void setSwitchCornerSize(const int val)
-  {
-    m_SwitchCornerSize = val;
-  }
-  void setFix(const Fix f, const bool on)
-  {
-    m_Fixes[static_cast<int8_t>(f)] = on;
   }
   QList<bool> &fixes()
   {
@@ -157,7 +161,6 @@ protected:
   }
 
 private:
-  QPixmap m_Pixmap = QIcon::fromTheme("video-display").pixmap(QSize(96, 96));
   QString m_Name = {};
   QStringList m_Aliases = {};
   QList<int> m_Modifiers = {0, 1, 2, 3, 4, 5, 6};

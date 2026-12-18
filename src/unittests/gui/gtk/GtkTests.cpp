@@ -3,6 +3,9 @@
 
 #include "Pairing.h"
 #include "Window.h"
+#ifdef Q_OS_LINUX
+#include "NetworkSetup.h"
+#endif
 #include "net/SecureUtils.h"
 
 #include <QScopeGuard>
@@ -110,6 +113,137 @@ private Q_SLOTS:
     QVERIFY(!validHosts("host, ,host"));
     QVERIFY(!validHosts("[::1]:bad"));
   }
+
+#ifdef Q_OS_LINUX
+  void setup_data()
+  {
+    QTest::addColumn<bool>("server");
+    QTest::newRow("server") << true;
+    QTest::newRow("client") << false;
+  }
+
+  void setup()
+  {
+    if (!m_app)
+      QSKIP("No GTK display");
+    QFETCH(bool, server);
+    using namespace deskflow::lan;
+    auto *parent = adw_application_window_new(GTK_APPLICATION(m_app));
+    const auto destroy = qScopeGuard([parent] { gtk_window_destroy(GTK_WINDOW(parent)); });
+    gtk_window_present(GTK_WINDOW(parent));
+    QList<Interface> devices{{"lo", "127.0.0.1", "255.0.0.0"}};
+    std::optional<Policy> proposed, committed;
+    InstallReply reply;
+    const SetupBackend backend{
+        [&] { return devices; },
+        [&](const Policy &policy, const QByteArray &revision, InstallReply response) {
+          QVERIFY(revision.isEmpty());
+          proposed = policy;
+          reply = std::move(response);
+        }
+    };
+    auto *dialog = networkSetup(true, {}, [&](const Policy &p) { committed = p; }, backend);
+    adw_dialog_present(dialog, parent);
+    auto *root = GTK_WIDGET(dialog);
+    auto *role = find(root, ADW_TYPE_ACTION_ROW, server ? "Server" : "Client");
+    QVERIFY(role);
+    adw_action_row_activate(ADW_ACTION_ROW(role));
+    QVERIFY(clickButton(root, "Continue"));
+    QVERIFY(!clickButton(root, "Continue"));
+    devices.append({"enp3s0", "192.168.5.2", "255.255.255.0"});
+    devices.append({"wlan0", "fd00::2", "ffff:ffff:ffff:ffff::"});
+    QVERIFY(clickButton(root, "Refresh networks"));
+    auto *device = find(root, ADW_TYPE_COMBO_ROW, "Network interface");
+    auto *port = find(root, ADW_TYPE_SPIN_ROW, "TCP port");
+    QVERIFY(device && port);
+    QCOMPARE(g_list_model_get_n_items(adw_combo_row_get_model(ADW_COMBO_ROW(device))), 2u);
+    QCOMPARE(adw_spin_row_get_value(ADW_SPIN_ROW(port)), 24800.);
+    if (!server) {
+      adw_combo_row_set_selected(ADW_COMBO_ROW(device), 1);
+      adw_spin_row_set_value(ADW_SPIN_ROW(port), 34567);
+    }
+    QVERIFY(clickButton(root, "Continue"));
+    auto *ip = find(root, ADW_TYPE_ENTRY_ROW, "IP address");
+    QVERIFY(ip);
+    for (const auto *bad :
+         {"", "host.local", "8.8.8.8", "192.168.5.2", "fd00::2", "192.168.5.0", "192.168.5.255", "192.168.6.3",
+          "fd01::1", "192.168.5.1,192.168.5.1", "192.168.5.1:24800"}) {
+      gtk_editable_set_text(GTK_EDITABLE(ip), bad);
+      QVERIFY2(!clickButton(root, "Continue"), bad);
+    }
+    const char *peers = server ? "192.168.5.3, 192.168.5.4" : "fd00::3";
+    gtk_editable_set_text(GTK_EDITABLE(ip), peers);
+    QVERIFY(clickButton(root, "Continue"));
+    QVERIFY(!proposed);
+    QVERIFY(!adw_dialog_get_default_widget(dialog));
+    QVERIFY(clickButton(root, "Back"));
+    QCOMPARE(text(ip), QString::fromLatin1(peers));
+    QVERIFY(clickButton(root, "Continue"));
+    const auto available = devices;
+    devices.clear();
+    QVERIFY(clickButton(root, "Authorize…"));
+    QVERIFY(!reply);
+    devices = available;
+    QVERIFY(clickButton(root, "Authorize…"));
+    QVERIFY(reply && proposed);
+    QCOMPARE(
+        proposed->serialize(), server ? QByteArray("enp3s0 192.168.5.2 24800\naccept 192.168.5.3\naccept 192.168.5.4\n")
+                                      : QByteArray("wlan0 fd00::2 34567\nconnect fd00::3\n")
+    );
+    QVERIFY(!adw_dialog_get_can_close(dialog));
+    QVERIFY(!clickButton(root, "Back"));
+    reply(setup::Result::Denied);
+    QVERIFY(!committed);
+    QVERIFY(adw_dialog_get_can_close(dialog));
+    QVERIFY(clickButton(root, "Authorize…"));
+    reply(setup::Result::Unavailable);
+    QVERIFY(find(root, GTK_TYPE_LABEL, proposed->serialize().constData()));
+    QVERIFY(clickButton(root, "Authorize…"));
+    reply(setup::Result::Saved);
+    QVERIFY(clickButton(root, "Quit Deskflow"));
+    QVERIFY(waitUntil([&] { return committed.has_value(); }));
+    QVERIFY(committed == proposed);
+  }
+
+  void replaceAndCancel()
+  {
+    if (!m_app)
+      QSKIP("No GTK display");
+    using namespace deskflow::lan;
+    auto *parent = adw_application_window_new(GTK_APPLICATION(m_app));
+    const auto destroy = qScopeGuard([parent] { gtk_window_destroy(GTK_WINDOW(parent)); });
+    gtk_window_present(GTK_WINDOW(parent));
+    const auto current = Policy::parse("eth0 10.1.2.3 24500\naccept 10.1.2.4\nconnect 10.1.2.5");
+    QVERIFY(current);
+    bool applied = false;
+    bool saved = false;
+    const SetupBackend backend{
+        [] { return QList<Interface>{{"eth0", "10.1.2.3", "255.255.255.0"}}; },
+        [&](const Policy &changes, const QByteArray &revision, InstallReply response) {
+          QCOMPARE(changes.incoming, current->incoming);
+          QVERIFY(changes.outgoing.isEmpty());
+          QCOMPARE(revision, current->revision());
+          applied = true;
+          response(setup::Result::Changed);
+        }
+    };
+    auto *dialog = networkSetup(true, current, [&](const auto &) { saved = true; }, backend);
+    adw_dialog_present(dialog, parent);
+    auto *root = GTK_WIDGET(dialog);
+    for (int step = 0; step < 3; ++step)
+      QVERIFY(clickButton(root, "Continue"));
+    QVERIFY(!clickButton(root, "Authorize…"));
+    QVERIFY(!applied);
+    auto *replace = find(root, ADW_TYPE_SWITCH_ROW, "Replace current policy");
+    QVERIFY(replace);
+    adw_switch_row_set_active(ADW_SWITCH_ROW(replace), true);
+    QVERIFY(clickButton(root, "Authorize…"));
+    QVERIFY(applied);
+    QVERIFY(clickButton(root, "Cancel"));
+    QVERIFY(waitUntil([&] { return !adw_application_window_get_visible_dialog(ADW_APPLICATION_WINDOW(parent)); }));
+    QVERIFY(!saved);
+  }
+#endif
 
   void layoutRoundTrip()
   {

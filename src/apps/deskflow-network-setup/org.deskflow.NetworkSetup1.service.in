@@ -1,0 +1,6 @@
+# SPDX-FileCopyrightText: (C) 2026 Deskflow Developers
+# SPDX-License-Identifier: MIT
+[D-BUS Service]
+Name=org.deskflow.NetworkSetup1
+Exec=@CMAKE_INSTALL_FULL_LIBEXECDIR@/deskflow-network-setup
+User=root

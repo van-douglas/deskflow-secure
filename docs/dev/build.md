@@ -6,6 +6,7 @@ To build Deskflow you will a minimum of:
     - [openssl] 3.5+ with Ed25519 and X25519MLKEM768
     - Linux builds need libseccomp 2.5+ development files, pkg-config and Linux userspace headers with Landlock ABI 4 (6.7+)
     - libsecret-1 development files and an unlocked Secret Service for GUI identity generation on Linux and BSD
+    - Linux GTK builds need the development files for polkit-gobject-1 and libacl
     - [libportal] 0.9.1+ (linux, bsd)
     - [libei] 1.3+ (linux, bsd)
 
@@ -48,7 +49,17 @@ cmake --build build/gtk
 ./build/gtk/bin/deskflow
 ```
 
-Linux users must [configure a per-user network policy](../LinuxNetwork.md) before sharing. On Arch install `libseccomp`, on Debian install `libseccomp-dev`, and on Fedora or openSUSE install `libseccomp-devel`.
+Linux GTK builds use `pkg-config` to locate the network isolation and setup dependencies.
+
+| Distribution | Required packages |
+| --- | --- |
+| Arch | `libseccomp polkit acl` |
+| Debian | `libseccomp-dev libpolkit-gobject-1-dev libacl1-dev` |
+| Fedora and openSUSE | `libseccomp-devel polkit-devel libacl-devel` |
+
+For a Linux system package, configure with `-DCMAKE_INSTALL_PREFIX=/usr`. The system bus activation file embeds the configured helper path. Stage packaging with `DESTDIR` so the installed path matches. The package must include the root-owned helper in the configured libexec directory, system bus service and permissions under `share/dbus-1`, and the authorization action under `share/polkit-1/actions`. The helper runs on demand through the system bus and needs no setuid bit. The desktop session must provide a Polkit authentication agent.
+
+A local build of the GUI can use [manual network setup](../LinuxNetwork.md) until the service is installed.
 
 Both interfaces use the same settings, screen layouts, shortcuts and pairings. Keep `deskflow-core` beside `deskflow`. GTK and libadwaita draw the interface. The shared controller uses Qt Core and Network, and the Linux core also uses Qt DBus and Qt Gui for platform integration and image handling. A GTK build with `-DBUILD_TESTS=OFF` skips Qt Test and LinguistTools.
 
@@ -58,6 +69,12 @@ On Linux, `LinuxNetworkTests` exercises the kernel restrictions and broker on IP
 
 ```sh
 sh src/unittests/net/isolated-lan.sh build/gtk/src/unittests/net/SecureSocketTests
+```
+
+The GTK tests simulate approval and cancellation. To exercise the actual policy writer and its authorization requests without touching the host, use the following optional test on Linux. It runs with a mock Polkit authority, private bus, virtual interface and temporary `/etc`. It requires Bubblewrap, iproute2, D-Bus tools, `gdbus`, `getfacl`, Python with dbus-python and PyGObject, and a kernel supporting dummy interfaces in user namespaces.
+
+```sh
+sh src/unittests/gui/gtk/isolated-setup.sh build/gtk/bin/deskflow-network-setup
 ```
 
 With no display, GtkTests skips the interactive cases. To require those cases on a headless Linux machine, install Xvfb, xauth and a font, then run the same display setup as the Arch CI job.

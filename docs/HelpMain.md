@@ -5,7 +5,7 @@ Welcome to the Deskflow Help!
 * [Code](https://github.com/deskflow/deskflow) - Read the code
 
 ## User Guides
-* [Linux network policy](LinuxNetwork.md) for approving interfaces and peers
+* [Linux Network Setup](LinuxNetwork.md) for approving interfaces and peers
 * [Configuration] - Configuration files
 * [Raising Issues] - What to do if you have found an issue.
 * [Security Policy] - Our policy around security related topics

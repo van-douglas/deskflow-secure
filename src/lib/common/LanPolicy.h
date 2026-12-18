@@ -8,6 +8,19 @@
 
 namespace deskflow::lan {
 
+struct Interface
+{
+  QByteArray device;
+  QString address;
+  QString mask;
+
+  bool contains(const QString &peer) const;
+  bool operator==(const Interface &) const = default;
+};
+
+// Uses only the kernel's local interface list. No address probes or DNS.
+QList<Interface> interfaces();
+
 // A single administrator-approved local endpoint. Peer addresses are canonical
 // numeric literals. The first line defines the interface, address and TCP port.
 struct Policy
@@ -20,6 +33,10 @@ struct Policy
 
   static QString path();
   static std::optional<Policy> load();
+  static std::optional<Policy> readAt(int directory, uid_t uid);
+  static QByteArray fileName(uid_t uid);
+  QByteArray serialize() const;
+  QByteArray revision() const;
   static std::optional<Policy> parse(const QByteArray &data);
   bool operator==(const Policy &) const = default;
   bool onLink() const;

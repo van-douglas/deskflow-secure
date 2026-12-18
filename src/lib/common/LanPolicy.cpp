@@ -3,6 +3,7 @@
 
 #include "LanPolicy.h"
 
+#include <QCryptographicHash>
 #include <QFile>
 #include <QScopeGuard>
 #include <arpa/inet.h>
@@ -40,32 +41,40 @@ bool trusted(int fd, bool directory)
          (directory ? S_ISDIR(info.st_mode) : S_ISREG(info.st_mode) && !(info.st_mode & S_IROTH));
 }
 
-bool sameSubnet(const ifaddrs &local, const QString &peer)
+bool eligible(const ifaddrs &item)
+{
+  return item.ifa_addr && item.ifa_netmask && (item.ifa_flags & IFF_UP) && (item.ifa_flags & IFF_RUNNING) &&
+         !(item.ifa_flags & IFF_POINTOPOINT) && item.ifa_addr->sa_family == item.ifa_netmask->sa_family;
+}
+
+} // namespace
+
+bool Interface::contains(const QString &peer) const
 {
   const auto remote = endpoint(peer, 0);
-  if (local.ifa_netmask->sa_family != remote.ss_family || local.ifa_addr->sa_family != remote.ss_family)
+  const auto local = endpoint(address, 0);
+  const auto netmask = endpoint(mask, 0);
+  if (!remote.ss_family || netmask.ss_family != remote.ss_family || local.ss_family != remote.ss_family)
     return false;
   auto bytes = [](const sockaddr *addr) {
     if (addr->sa_family == AF_INET)
       return reinterpret_cast<const unsigned char *>(&reinterpret_cast<const sockaddr_in *>(addr)->sin_addr);
     return reinterpret_cast<const sockaddr_in6 *>(addr)->sin6_addr.s6_addr;
   };
-  const auto *src = bytes(local.ifa_addr);
+  const auto *src = bytes(reinterpret_cast<const sockaddr *>(&local));
   const auto *dst = bytes(reinterpret_cast<const sockaddr *>(&remote));
-  const auto *mask = bytes(local.ifa_netmask);
+  const auto *bits = bytes(reinterpret_cast<const sockaddr *>(&netmask));
   const int count = remote.ss_family == AF_INET ? 4 : 16;
   bool network = true, broadcast = true, hasPrefix = false;
   for (int i = 0; i < count; ++i) {
-    if ((src[i] ^ dst[i]) & mask[i])
+    if ((src[i] ^ dst[i]) & bits[i])
       return false;
-    hasPrefix |= mask[i] != 0;
-    network &= (dst[i] & ~mask[i]) == 0;
-    broadcast &= (dst[i] | mask[i]) == 255;
+    hasPrefix |= bits[i] != 0;
+    network &= (dst[i] & ~bits[i]) == 0;
+    broadcast &= (dst[i] | bits[i]) == 255;
   }
   return hasPrefix && (remote.ss_family == AF_INET6 || (!network && !broadcast));
 }
-
-} // namespace
 
 QString numericAddress(const sockaddr *address)
 {
@@ -102,9 +111,14 @@ sockaddr_storage endpoint(const QString &address, quint16 port)
   return result;
 }
 
+QByteArray Policy::fileName(uid_t uid)
+{
+  return "network-" + QByteArray::number(uid) + ".conf";
+}
+
 QString Policy::path()
 {
-  return QStringLiteral("/etc/deskflow/network-%1.conf").arg(geteuid());
+  return QStringLiteral("/etc/deskflow/") + QString::fromLatin1(fileName(geteuid()));
 }
 
 std::optional<Policy> Policy::load()
@@ -113,10 +127,14 @@ std::optional<Policy> Policy::load()
   if (dir < 0)
     return {};
   const auto closeDir = qScopeGuard([dir] { close(dir); });
+  return readAt(dir, geteuid());
+}
+
+std::optional<Policy> Policy::readAt(int dir, uid_t uid)
+{
   if (!trusted(dir, true))
     return {};
-  const int fd =
-      openat(dir, path().section('/', -1).toLatin1().constData(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+  const int fd = openat(dir, fileName(uid).constData(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
   if (fd < 0)
     return {};
   const auto closeFile = qScopeGuard([fd] { close(fd); });
@@ -174,18 +192,45 @@ int Policy::family() const
   return endpoint(address, 0).ss_family;
 }
 
-bool Policy::onLink() const
+QByteArray Policy::serialize() const
+{
+  QByteArray result = device + ' ' + address.toLatin1() + ' ' + QByteArray::number(port) + '\n';
+  for (const auto &ip : incoming)
+    result += "accept " + ip.toLatin1() + '\n';
+  for (const auto &ip : outgoing)
+    result += "connect " + ip.toLatin1() + '\n';
+  return result;
+}
+
+QByteArray Policy::revision() const
+{
+  return QCryptographicHash::hash(serialize(), QCryptographicHash::Sha256).toHex();
+}
+
+QList<Interface> interfaces()
 {
   ifaddrs *list = nullptr;
   if (getifaddrs(&list) != 0)
-    return false;
+    return {};
   const auto release = qScopeGuard([list] { freeifaddrs(list); });
+  QList<Interface> result;
   for (auto *it = list; it; it = it->ifa_next) {
-    if (!it->ifa_addr || !it->ifa_netmask || !(it->ifa_flags & IFF_UP) || !(it->ifa_flags & IFF_RUNNING) ||
-        (it->ifa_flags & IFF_POINTOPOINT) || device != it->ifa_name || numericAddress(it->ifa_addr) != address)
+    if (!eligible(*it))
+      continue;
+    const auto address = numericAddress(it->ifa_addr);
+    if (privateAddress(address))
+      result.append({it->ifa_name, address, numericAddress(it->ifa_netmask)});
+  }
+  return result;
+}
+
+bool Policy::onLink() const
+{
+  for (const auto &item : interfaces()) {
+    if (item.device != device || item.address != address)
       continue;
     for (const auto &peer : incoming + outgoing) {
-      if (!sameSubnet(*it, peer))
+      if (!item.contains(peer))
         return false;
     }
     return true;

@@ -2,7 +2,26 @@
 
 Linux sharing is off until an administrator approves a network on each machine. These rules apply to GTK, the Qt interface and direct launches of `deskflow-core`. They also apply to encrypted sessions. The Linux controls require [Landlock ABI 4 or newer](https://docs.kernel.org/userspace-api/landlock.html), [seccomp filtering](https://man7.org/linux/man-pages/man2/seccomp.2.html) and access to `/proc/self/fd`. The application refuses normal startup if it cannot establish kernel isolation. The exact commands `--help` and `--version` can print metadata without starting sharing.
 
-## Approve two computers
+## Set up two computers in GTK
+
+Start Deskflow on both computers. **Network Setup** opens automatically when there is no usable policy file. If you cancel, sharing stays blocked. Choose **Set Up Network** to continue later. To change an existing policy, stop sharing and choose **Network Setup** from the main menu or **Preferences → Connection**.
+
+1. Choose **Server** on the computer with the keyboard and mouse. Choose **Client** on the computer you want to control.
+2. Choose the connection to your trusted local network on each computer. The wizard lists active private addresses without scanning for peers. Use the refresh button after connecting to a different network. Leave the TCP port at `24800` unless you need a different port. Both computers must use the same one.
+3. Enter the address shown on the **other** computer. Your own address stays visible below the entry. The server accepts connections from the client addresses you list. The client connects to the listed server addresses. Use commas for multiple computers.
+4. Review the role, local address, interface, port and each peer. **Authorize** opens the system’s administrator prompt. Check the request before approving it. GTK never asks you to type a password into Deskflow.
+5. After **Network access saved**, select **Quit Deskflow** and reopen it from the desktop on both computers. A fresh launch starts the restricted socket helper with the approved policy. The client’s server address is filled in automatically.
+6. On the server, add the client’s exact Deskflow computer name in **Screen layout**. Choose **Start Sharing** on the server and **Connect** on the client. Verify both pairing codes on the actual computers before granting keyboard or clipboard permissions.
+
+The wizard sets up one role at a time. **Replace current policy** replaces the entire per-user file, including rules for the other role and any comments. For a machine that needs to act in both roles, use the manual procedure below. Keep addresses stable, for example with DHCP reservations. If your firewall blocks the connection, ask the administrator to allow only the intended peer on the selected TCP port.
+
+### Administrator approval
+
+The Linux GTK system package installs a small [Polkit](https://polkit.pages.freedesktop.org/polkit/polkit.8.html) service on the system D-Bus. It authenticates each change for an active local session. The service identifies the caller from the bus, validates the interface and peers again, and atomically installs a root-owned policy. A [file access control list](https://man7.org/linux/man-pages/man5/acl.5.html) gives the calling user read access. The owning group and other users have no access. The wizard does not grant pairing permissions or change firewall rules.
+
+If authorization is unavailable, make sure the system package, Polkit daemon and desktop authentication agent are installed and running. Running a build from a source directory alone does not install the service. A filesystem without POSIX ACL support, an unsafe file, or an unreadable existing policy requires administrator attention. Do not run the GUI as root.
+
+## Manual setup for administrators
 
 1. On each machine, run `id -u` as the desktop user and `ip -brief address` to identify the local interface and address. Use stable addresses on the same directly connected, trusted network. Confirm both computers' identities independently.
 2. An administrator creates `/etc/deskflow/network-UID.conf` on each machine, substituting the local numeric user ID for `UID`. For example, user 1000 reads `/etc/deskflow/network-1000.conf`. Use a root-owned directory such as `root:root` mode `0755`. Make the regular file owned by root with a private group containing only the intended user, mode `0640`. Deskflow rejects symlinks, world-readable policy files and group- or world-writable files or directories. The user must have read access to the file. Keep secrets out of this file.
@@ -32,7 +51,7 @@ Use one address family per file. The parser accepts canonical private IPv4 addre
 
 Stop sharing before maintenance. Remove an address or direction to revoke it, or remove the policy to block all sharing. Restart Deskflow after a change, including replacement of the file with an identical copy. A running core checks the policy, interface and helper once per second and requests shutdown on failure. Scheduling, helper timeouts and clean shutdown can delay this. For an immediate packet cutoff, use the host firewall. Also revoke the pairing under **Identity and pairings** if the machine is no longer trusted.
 
-If GTK displays **Network access blocked**, verify the numeric user ID, ownership, file permissions and syntax. If the approved interface is unavailable, check that the exact address is still assigned and that all peers are on its subnet. Portable settings and command-line settings files cannot widen the policy. Linux also disables pointer enter and leave commands. The application no longer checks for updates. Arrange security updates through your software distribution process.
+If GTK still displays **Network access blocked** after reopening Deskflow, verify the numeric user ID, ownership, file permissions and syntax. If the approved interface is unavailable, check that the exact address is still assigned and that all peers are on its subnet. Portable settings and command-line settings files cannot widen the policy. Linux also disables pointer enter and leave commands. The application no longer checks for updates. Arrange security updates through your software distribution process.
 
 ## What the controls cover
 

@@ -4,6 +4,7 @@
 #include "Window.h"
 
 #ifdef Q_OS_LINUX
+#include "NetworkSetup.h"
 #include "common/LinuxNetwork.h"
 #endif
 #include "common/VersionInfo.h"
@@ -173,6 +174,12 @@ Window::Window(GtkApplication *app) : m_window(adw_application_window_new(app))
   m_network.startMonitoring();
   refreshSettings();
   present();
+#ifdef Q_OS_LINUX
+  if (lan::active() && !lan::policy()) {
+    setupNetwork();
+    return;
+  }
+#endif
   if (Settings::value(Settings::Gui::AutoStartCore).toBool() && (mode == Settings::Client || mode == Settings::Server))
     start();
 }
@@ -203,6 +210,9 @@ void Window::buildMenu(AdwHeaderBar *header)
       gtk_application_set_accels_for_action(app, detailed, keys);
     }
   };
+#ifdef Q_OS_LINUX
+  add("network-setup", "Network Setup", nullptr, [this] { setupNetwork(); });
+#endif
   add("preferences", "Preferences", "<Primary>comma", [this] { preferences(); });
   add("log", "View Log", "<Primary>l", [this] { showLog(); });
   add("identity", "Identity and Pairings", nullptr, [this] { identity(); });
@@ -418,7 +428,8 @@ void Window::update()
   gtk_widget_add_css_class(m_run, running ? "destructive-action" : "suggested-action");
 
 #ifdef Q_OS_LINUX
-  const auto addresses = lan::policy() ? QStringList{lan::policy()->address} : QStringList{};
+  const auto &policy = lan::policy();
+  const auto addresses = policy ? QStringList{policy->address} : QStringList{};
 #else
   const auto bind = Settings::value(Settings::Core::Interface).toString();
   const auto addresses = bind.isEmpty() ? m_addresses : QStringList{bind};
@@ -441,15 +452,12 @@ void Window::update()
   setSubtitle(m_identity, code.isEmpty() ? "View or create a certificate" : "Verification code  " + code);
 
 #ifdef Q_OS_LINUX
-  if (lan::active() && !lan::policy()) {
+  if (lan::active() && !policy) {
     setSubtitle(m_address, "No approved network");
-    gtk_widget_set_sensitive(m_run, false);
+    gtk_button_set_label(GTK_BUTTON(m_run), "Set Up Network");
     gtk_image_set_from_icon_name(GTK_IMAGE(m_icon), "network-offline-symbolic");
     gtk_label_set_text(GTK_LABEL(m_status), "Network access blocked");
-    gtk_label_set_text(
-        GTK_LABEL(m_detail),
-        QString("Install a network policy at %1 and restart Deskflow.").arg(lan::Policy::path()).toUtf8()
-    );
+    gtk_label_set_text(GTK_LABEL(m_detail), "Choose a trusted network and approve the other computer before sharing.");
     return;
   }
 #endif
@@ -541,8 +549,43 @@ bool Window::saveConnection(bool interactive)
   return true;
 }
 
+#ifdef Q_OS_LINUX
+void Window::setupNetwork()
+{
+  if (busy()) {
+    alert(m_window, "Stop sharing first", "Stop the current connection before changing network access.");
+    return;
+  }
+  if (!Settings::isWritable()) {
+    alert(
+        m_window, "Settings are read-only", "Make your Deskflow preferences writable before setting up this computer."
+    );
+    return;
+  }
+
+  auto *dialog = networkSetup(server(), lan::policy(), [this](const lan::Policy &policy) {
+    if (m_quitting)
+      return;
+    const bool isServer = !policy.incoming.isEmpty();
+    gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(isServer ? m_server : m_client), true);
+    if (!isServer)
+      gtk_editable_set_text(GTK_EDITABLE(m_host), policy.outgoing.join(", ").toUtf8());
+    // The current process is already confined. Reopen from the desktop so a
+    // new broker can restrict itself to the freshly authorized policy.
+    quit();
+  });
+  adw_dialog_present(dialog, m_window);
+}
+#endif
+
 void Window::start()
 {
+#ifdef Q_OS_LINUX
+  if (!m_quitting && lan::active() && !lan::policy()) {
+    setupNetwork();
+    return;
+  }
+#endif
   if (m_quitting || busy() || !saveConnection(true))
     return;
 #ifdef Q_OS_LINUX

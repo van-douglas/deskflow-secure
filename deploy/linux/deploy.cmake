@@ -28,7 +28,7 @@ install(
 
 # Prepare PKGBUILD for Arch Linux
 if(BUILD_GTK_GUI)
-  set(GUI_PACKAGES "'gtk4>=4.12' 'libadwaita>=1.5'")
+  set(GUI_PACKAGES "'gtk4>=4.12' 'libadwaita>=1.5' polkit acl")
 else()
   set(GUI_PACKAGES "qt6-svg qt6-translations")
 endif()
@@ -40,7 +40,10 @@ configure_file(
 
 set(CPACK_DEBIAN_PACKAGE_SECTION "utils")
 set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
-if(NOT BUILD_GTK_GUI)
+if(BUILD_GTK_GUI)
+  set(CPACK_DEBIAN_PACKAGE_DEPENDS "polkitd")
+  set(CPACK_RPM_PACKAGE_REQUIRES "polkit")
+else()
   set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "qt6-svg-plugins")
 endif()
 set(CPACK_RPM_PACKAGE_LICENSE "GPLv2")

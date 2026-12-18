@@ -56,7 +56,15 @@ void Window::preferences()
 
   auto *network = group(form.body, "Connection");
 #ifdef Q_OS_LINUX
-  row(network, "security-high-symbolic", "Administrator policy", lan::Policy::path());
+  auto *setup =
+      row(network, "security-high-symbolic", "Network Setup",
+          busy() ? QString("Stop sharing to change network access.")
+                 : QString("Change approved networks and computers."));
+  adw_action_row_add_suffix(ADW_ACTION_ROW(setup), gtk_image_new_from_icon_name("go-next-symbolic"));
+  gtk_list_box_row_set_activatable(GTK_LIST_BOX_ROW(setup), true);
+  gtk_widget_set_sensitive(setup, !busy());
+  on(setup, "activated", [this] { setupNetwork(); });
+  row(network, nullptr, "Administrator policy", lan::Policy::path());
   if (const auto &policy = lan::policy(); policy) {
     row(network, "network-wired-symbolic", "Local address",
         QString("%1 on %2").arg(policy->address, QString::fromLatin1(policy->device)));

@@ -34,6 +34,9 @@ private:
   void showLog();
   void log(const QString &line);
   void preferences();
+#ifdef Q_OS_LINUX
+  void setupNetwork();
+#endif
   void layout(const QString &newClient = {});
   void shortcuts();
   void commitLayout();

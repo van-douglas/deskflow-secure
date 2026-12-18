@@ -47,6 +47,7 @@ public:
   void applyLogLevel();
   void clearSettings();
   void retryDaemon();
+  bool isCurrentIpcSession(quint64 generation) const;
 
   // getters
   Settings::CoreMode mode() const
@@ -92,7 +93,7 @@ Q_SIGNALS:
   void unrecognisedClient(const QString &clientName);
   void connectionRefused(deskflow::core::ConnectionRefusal reason);
   void retryIn(int seconds);
-  void peerFingerprint(const QString &fingerprint);
+  void peerFingerprint(const QString &fingerprint, quint64 generation);
   void missingKeyboardLayouts(const QString &layouts);
 
 private Q_SLOTS:
@@ -129,6 +130,7 @@ private:
   QString m_secureSocketVersion;
   std::optional<ProcessMode> m_lastProcessMode = std::nullopt;
   QTimer m_retryTimer;
+  quint64 m_ipcGeneration = 0;
   deskflow::gui::ipc::CoreIpcClient *m_coreIpcClient = nullptr;
   deskflow::gui::ipc::DaemonIpcClient *m_daemonIpcClient = nullptr;
   FileTail *m_daemonFileTail = nullptr;

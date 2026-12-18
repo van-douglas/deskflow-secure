@@ -11,6 +11,8 @@
 
 #include <openssl/x509.h>
 
+class QFile;
+
 namespace deskflow {
 
 /**
@@ -24,6 +26,8 @@ QString formatSSLFingerprint(const QByteArray &fingerprint, bool enableSeparator
 QString formatSSLFingerprintColumns(const QByteArray &fingerprint);
 
 Fingerprint sslCertFingerprint(const X509 *cert, QCryptographicHash::Algorithm type);
+
+bool loadPemCertificate(SSL_CTX *context, QFile &file);
 
 void generatePemSelfSignedCert(const QString &path, int keyLength = 2048);
 

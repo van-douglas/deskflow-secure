@@ -48,7 +48,7 @@ public:
   /**
    * @brief Set the command to run and whether to elevate the process.
    */
-  void setProcessConfig(const std::string_view &command, bool elevate);
+  void setProcessConfig(const std::wstring_view &command, bool elevate);
 
   /**
    * @brief Stop the main loop and output loop threads.

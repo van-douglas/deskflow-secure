@@ -11,12 +11,18 @@
 
 #include <openssl/evp.h>
 #include <openssl/pem.h>
+#include <openssl/ssl.h>
 #include <openssl/x509.h>
 #include <openssl/x509v3.h>
 
 #include <QFile>
+#include <QSaveFile>
+#include <QScopeGuard>
+#ifdef Q_OS_UNIX
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 #include <algorithm>
-#include <filesystem>
 #include <stdexcept>
 
 namespace deskflow {
@@ -63,6 +69,49 @@ Fingerprint sslCertFingerprint(const X509 *cert, QCryptographicHash::Algorithm t
   return {type, digestArray};
 }
 
+static bool restrictPrivateKey(QFile &file)
+{
+#ifdef Q_OS_UNIX
+  struct stat info{};
+  if (fstat(file.handle(), &info) != 0 || !S_ISREG(info.st_mode) || info.st_uid != geteuid() || info.st_nlink != 1) {
+    return false;
+  }
+  if (info.st_mode & (S_IRWXG | S_IRWXO)) {
+    return fchmod(file.handle(), S_IRUSR | S_IWUSR) == 0;
+  }
+#else
+  Q_UNUSED(file)
+#endif
+  return true;
+}
+
+bool loadPemCertificate(SSL_CTX *context, QFile &file)
+{
+  // Inspect, restrict and use the same open file, even if the path changes.
+  constexpr int maxPemSize = 4 * 1024 * 1024;
+  const auto data = file.read(maxPemSize + 1);
+  if (data.isEmpty() || data.size() > maxPemSize || !file.atEnd()) {
+    return false;
+  }
+  auto *pem = BIO_new_mem_buf(data.constData(), static_cast<int>(data.size()));
+  if (!pem) {
+    return false;
+  }
+  const auto release = qScopeGuard([pem] { BIO_free(pem); });
+  auto *cert = PEM_read_bio_X509(pem, nullptr, nullptr, nullptr);
+  const auto certFree = qScopeGuard([cert] { X509_free(cert); });
+  if (!cert || SSL_CTX_use_certificate(context, cert) != 1 || BIO_reset(pem) != 1) {
+    return false;
+  }
+  auto *key = PEM_read_bio_PrivateKey(pem, nullptr, nullptr, nullptr);
+  const auto keyFree = qScopeGuard([key] { EVP_PKEY_free(key); });
+  if (!key || !deskflow::restrictPrivateKey(file) || SSL_CTX_use_PrivateKey(context, key) != 1) {
+    return false;
+  }
+
+  return true;
+}
+
 void generatePemSelfSignedCert(const QString &path, int keyLength)
 {
   auto expirationDays = 365;
@@ -93,23 +142,36 @@ void generatePemSelfSignedCert(const QString &path, int keyLength)
   X509_set_issuer_name(cert, name);
   X509_NAME_free(name);
 
-  X509_sign(cert, privateKey, EVP_sha256());
-  const QFile file(path);
-  const std::filesystem::path fsPath = file.filesystemFileName();
+  if (X509_sign(cert, privateKey, EVP_sha256()) <= 0) {
+    throw std::runtime_error("could not sign certificate");
+  }
 
-#if defined(Q_OS_WIN)
-  auto fp = _wfopen(fsPath.native().c_str(), L"w");
-#else
-  auto fp = std::fopen(fsPath.native().c_str(), "w");
-#endif
-
-  if (!fp) {
+  QSaveFile file(path);
+  if (!file.open(QIODevice::WriteOnly)) {
     throw std::runtime_error("could not open certificate output path");
   }
-  auto fileClose = finally([fp]() { std::fclose(fp); });
+#ifndef Q_OS_WIN
+  // QSaveFile can inherit permissions from the file it replaces. Restrict
+  // the temporary file before writing any private material.
+  if (!file.setPermissions(QFileDevice::ReadOwner | QFileDevice::WriteOwner)) {
+    throw std::runtime_error("could not restrict certificate permissions");
+  }
+#endif
+  auto *pem = BIO_new(BIO_s_mem());
+  if (!pem) {
+    throw std::runtime_error("could not allocate PEM buffer");
+  }
+  auto pemFree = finally([pem]() { BIO_free(pem); });
+  if (PEM_write_bio_PrivateKey(pem, privateKey, nullptr, nullptr, 0, nullptr, nullptr) != 1 ||
+      PEM_write_bio_X509(pem, cert) != 1) {
+    throw std::runtime_error("could not encode certificate");
+  }
 
-  PEM_write_PrivateKey(fp, privateKey, nullptr, nullptr, 0, nullptr, nullptr);
-  PEM_write_X509(fp, cert);
+  char *data = nullptr;
+  const auto size = BIO_get_mem_data(pem, &data);
+  if (size <= 0 || file.write(data, size) != size || !file.commit()) {
+    throw std::runtime_error("could not save certificate");
+  }
 }
 
 QString formatSSLFingerprintColumns(const QByteArray &fingerprint)

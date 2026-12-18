@@ -707,24 +707,7 @@ const int *ArchNetworkBSD::getUnblockPipe()
 
 const int *ArchNetworkBSD::getUnblockPipeForThread(ArchThread thread)
 {
-  ArchMultithreadPosix *mt = ArchMultithreadPosix::getInstance();
-  auto *unblockPipe = static_cast<int *>(mt->getNetworkDataForThread(thread));
-  if (unblockPipe == nullptr) {
-    unblockPipe = new int[2];
-    if (pipe(unblockPipe) != -1) {
-      try {
-        setBlockingOnSocket(unblockPipe[0], false);
-        mt->setNetworkDataForCurrentThread(unblockPipe);
-      } catch (...) {
-        delete[] unblockPipe;
-        unblockPipe = nullptr;
-      }
-    } else {
-      delete[] unblockPipe;
-      unblockPipe = nullptr;
-    }
-  }
-  return unblockPipe;
+  return ArchMultithreadPosix::getInstance()->getUnblockPipeForThread(thread);
 }
 
 [[noreturn]] void ArchNetworkBSD::throwError(int err) const

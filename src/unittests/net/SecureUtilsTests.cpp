@@ -9,6 +9,9 @@
 
 #include "net/SecureUtils.h"
 
+#include <memory>
+#include <openssl/ssl.h>
+
 using namespace deskflow;
 
 void SecureUtilsTests::checkHex()
@@ -44,6 +47,37 @@ void SecureUtilsTests::checkArt()
                                                      "║+o*Bo .          ║\n"
                                                      "╚═════════════════╝"
   );
+}
+
+void SecureUtilsTests::privateKeyPermissions()
+{
+#ifdef Q_OS_UNIX
+  QTemporaryDir dir;
+  QVERIFY(dir.isValid());
+  const QString path = dir.filePath("deskflow.pem");
+  for (int i = 0; i < 2; ++i) {
+    generatePemSelfSignedCert(path, 2048);
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    const auto pem = file.readAll();
+    QVERIFY(pem.contains("PRIVATE KEY"));
+    QVERIFY(pem.contains("CERTIFICATE"));
+    QCOMPARE(
+        file.permissions() & (QFile::ReadGroup | QFile::WriteGroup | QFile::ReadOther | QFile::WriteOther),
+        QFile::Permissions()
+    );
+    if (i == 0) {
+      QVERIFY(file.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ReadOther));
+      std::unique_ptr<SSL_CTX, decltype(&SSL_CTX_free)> ctx(SSL_CTX_new(TLS_method()), SSL_CTX_free);
+      QVERIFY(ctx);
+      QVERIFY(file.seek(0));
+      QVERIFY(loadPemCertificate(ctx.get(), file));
+      QCOMPARE(SSL_CTX_check_private_key(ctx.get()), 1);
+      QVERIFY(!(file.permissions() & QFile::ReadOther));
+      QVERIFY(file.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ReadOther));
+    }
+  }
+#endif
 }
 
 QTEST_MAIN(SecureUtilsTests)

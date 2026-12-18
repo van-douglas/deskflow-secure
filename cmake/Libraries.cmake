@@ -43,6 +43,34 @@ macro(configure_unix_libs)
     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fPIC")
   endif()
 
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    add_link_options("LINKER:-z,relro,-z,now")
+    include(CheckCXXSourceCompiles)
+    include(CMakePushCheckState)
+    cmake_push_check_state(RESET)
+    set(CMAKE_REQUIRED_FLAGS "-O2 -D_FORTIFY_SOURCE=3")
+    check_cxx_source_compiles("
+      #include <cstring>
+      #if !defined(__USE_FORTIFY_LEVEL) || __USE_FORTIFY_LEVEL < 3
+      #error Dynamic object size checks unavailable
+      #endif
+      int main() { return 0; }
+    " HAVE_FORTIFY_3)
+    cmake_pop_check_state()
+    if(HAVE_FORTIFY_3)
+      set(fortify_level 3)
+    else()
+      set(fortify_level 2)
+    endif()
+
+    # Keep toolchain or distribution overrides and avoid unoptimized debug builds.
+    foreach(config RELEASE RELWITHDEBINFO MINSIZEREL)
+      if(NOT "${CMAKE_CXX_FLAGS} ${CMAKE_CXX_FLAGS_${config}}" MATCHES "_FORTIFY_SOURCE")
+        add_compile_definitions("$<$<CONFIG:${config}>:_FORTIFY_SOURCE=${fortify_level}>")
+      endif()
+    endforeach()
+  endif()
+
   # For config.h, detect the libraries, functions, etc.
   include(CheckIncludeFiles)
   include(CheckLibraryExists)
@@ -125,7 +153,9 @@ macro(configure_xorg_libs)
   # On our FreeBSD CI, `link_directories` is also needed for some reason.
   set(CMAKE_LIBRARY_PATH "/usr/local/lib")
   set(CMAKE_REQUIRED_FLAGS "-L${CMAKE_LIBRARY_PATH}")
-  link_directories(${CMAKE_LIBRARY_PATH})
+  if(CMAKE_SYSTEM_NAME STREQUAL "FreeBSD")
+    link_directories(${CMAKE_LIBRARY_PATH})
+  endif()
 
   check_library_exists("SM;ICE" IceConnectionNumber "" HAVE_ICE)
   check_library_exists("Xext;X11" DPMSQueryExtension "" HAVE_Xext)

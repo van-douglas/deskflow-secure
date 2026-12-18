@@ -27,6 +27,9 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+permissions:
+  contents: read
+
 jobs:
   sonar:
     # This job would fail for contributors who open PRs as the workflow runs outside of our repo
@@ -34,7 +37,7 @@ jobs:
     if: ${{ vars.SONAR_SCANNER_ENABLED }}
 
     runs-on: ubuntu-latest
-    container: debian:trixie-slim
+    container: debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
     timeout-minutes: 20
 
     env:
@@ -46,8 +49,11 @@ jobs:
           apt update -qqq > /dev/null
           apt install -qqq git curl unzip gcovr dirmngr gpg > /dev/null
 
-      - name: Fancy Checkout
-        uses: sithlord48/fancy-checkout@v2
+      - name: Checkout with history
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
 
       - name: Install project dependencies
         uses: ./.github/actions/install-dependencies
@@ -55,7 +61,7 @@ jobs:
           like: "debian"
 
       - name: Install Build Wrapper
-        uses: SonarSource/sonarqube-scan-action/install-build-wrapper@v8
+        uses: SonarSource/sonarqube-scan-action/install-build-wrapper@70bad232163b09d998ea0707ee80c0ec80798c16 # v8
 
       - name: Configure
         run: |
@@ -68,30 +74,33 @@ jobs:
 
       - name: Build
         run: |
-          build-wrapper-linux-x86-64 --out-dir bw-output cmake --build build -j${CPU_CORE_COUNT}
+          build-wrapper-linux-x86-64 --out-dir bw-output cmake --build build -j"${CPU_CORE_COUNT}"
 
       - name: Test coverage
         shell: bash
         env:
           QT_QPA_PLATFORM: offscreen
         run: |
-          tests=(`cmake --build build  --target help | grep -o "^coverage-[^:]*"`)
+          mapfile -t tests < <(cmake --build build --target help | grep -o "^coverage-[^:]*")
           for i in "${tests[@]}"; do
             cmake --build build --target "$i"
           done
 
       - name: Get coverage report paths
         id: coverage-paths
+        shell: bash
         run: |
-          paths=$(ls -w 0 -m build/coverage-*.xml | sed 's/ //g')
-          if [ -z "$paths" ]; then
+          shopt -s nullglob
+          paths=(build/coverage-*.xml)
+          if (( ${#paths[@]} == 0 )); then
             echo "Error: No coverage files found"
             exit 1
           fi
-          echo "csv=$paths" >> $GITHUB_OUTPUT
+          IFS=,
+          echo "csv=${paths[*]}" >> "$GITHUB_OUTPUT"
 
       - name: SonarQube Scan
-        uses: SonarSource/sonarqube-scan-action@v8
+        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8
         with:
           args: >
             -Dsonar.coverageReportPaths=${{ steps.coverage-paths.outputs.csv }}

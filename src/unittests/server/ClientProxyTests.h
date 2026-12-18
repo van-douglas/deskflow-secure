@@ -15,6 +15,7 @@ class ClientProxyTests : public QObject
   Q_OBJECT
 
 private Q_SLOTS:
+  void stringBounds();
   void initTestCase();
   void keyDown_data();
   void keyDown();

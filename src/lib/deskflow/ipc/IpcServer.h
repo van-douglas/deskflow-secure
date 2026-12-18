@@ -6,11 +6,13 @@
 
 #pragma once
 
+#include <QHash>
 #include <QObject>
 #include <QSet>
 
 class QLocalServer;
 class QLocalSocket;
+class QTimer;
 
 namespace deskflow::core::ipc {
 
@@ -46,11 +48,14 @@ private:
   virtual void processCommand(QLocalSocket *clientSocket, const QString &command, const QStringList &parts) = 0;
   void handleNewConnection();
   void handleReadyRead();
-  void handleDisconnected();
-  void handleErrorOccurred();
+  void dropClient(QLocalSocket *client);
 
+#ifdef Q_OS_WIN
+  bool m_privileged = false;
+#endif
   QLocalServer *m_server;
-  QSet<QLocalSocket *> m_clients;
+  QHash<QLocalSocket *, QTimer *> m_clients;
+  QSet<QLocalSocket *> m_ready;
   QString m_serverName;
   QStringList m_pendingMessages;
   QByteArray m_typeName;

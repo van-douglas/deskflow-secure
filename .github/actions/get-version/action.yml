@@ -6,10 +6,11 @@ runs:
 
   steps:
     - run: |
-        echo "DESKFLOW_VERSION=$(git describe --long | sed 's/-/./g;s/v//g'  | grep -o '^[0-9]*.[0-9]*.[0-9]*.[0-9]*')">> $GITHUB_ENV
-        if [[ "$GITHUB_REF" == *"tags/v"* ]]; then
-          echo "DESKFLOW_PACKAGE_VERSION=$(echo $GITHUB_REF | sed 's,refs/tags/v,,g')">> $GITHUB_ENV
-        else
-          echo "DESKFLOW_PACKAGE_VERSION=continuous">> $GITHUB_ENV
+        version=$(git describe --long --always | sed 's/-/./g;s/v//g' | grep -Eo '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' || git rev-parse --short HEAD)
+        package=continuous
+        if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+          package=${GITHUB_REF#refs/tags/v}
+          [[ "$package" =~ ^[0-9][a-zA-Z0-9._+-]*$ ]] || exit 1
         fi
+        printf 'DESKFLOW_VERSION=%s\nDESKFLOW_PACKAGE_VERSION=%s\n' "$version" "$package" >> "$GITHUB_ENV"
       shell: bash

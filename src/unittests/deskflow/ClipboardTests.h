@@ -12,6 +12,7 @@ class ClipboardTests : public QObject
 {
   Q_OBJECT
 private Q_SLOTS:
+  void skipUnknownFormats();
   // Test are run in order top to bottom
   void initTestCase();
   void basicFunction();

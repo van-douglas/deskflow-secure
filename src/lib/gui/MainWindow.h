@@ -118,7 +118,7 @@ private:
   void setTrayIcon();
   void handleUnrecognisedClient(const QString &clientName);
   void handleConnectionRefused(deskflow::core::ConnectionRefusal reason);
-  void handlePeerFingerprint(const QString &fingerprint);
+  void handlePeerFingerprint(const QString &fingerprint, quint64 generation);
   void handleMissingKeyboardLayouts(const QString &layouts);
   void closeEvent(QCloseEvent *event) override;
   bool maybeHideToTray();

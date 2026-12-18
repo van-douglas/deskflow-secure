@@ -12,6 +12,7 @@
 #include "base/Log.h"
 #include "base/LogOutputters.h"
 #include "common/ExitCodes.h"
+#include "common/IpcSecurity.h"
 #include "common/Settings.h"
 #include "deskflow/ipc/DaemonIpcServer.h"
 
@@ -49,6 +50,12 @@ void DaemonApp::saveLogLevel(const QString &logLevel) const
 
 void DaemonApp::setConfigFile(const QString &configFile)
 {
+#ifdef Q_OS_WIN
+  if (!deskflow::ipcSecurity::trustedServiceSettings(configFile)) {
+    clearWatchdogCommand();
+    return;
+  }
+#endif
   LOG_DEBUG("config file updated: %s", configFile.toUtf8().constData());
   m_configFile = configFile;
   Settings::setValue(Settings::Daemon::ConfigFile, configFile);
@@ -62,16 +69,10 @@ void DaemonApp::applyWatchdogCommand() const
     return;
   }
 
-  // QFileInfo::exists on a UNC path triggers SMB auth from this SYSTEM-context
-  // process, leaking the machine NTLM hash to whoever controls the remote host.
-  // Any local user can reach this via the IPC pipe, so reject remote paths up front.
-  if (m_configFile.startsWith(QStringLiteral("\\\\")) || m_configFile.startsWith(QStringLiteral("//"))) {
-    LOG_ERR("cannot apply watchdog command: remote config file paths are not allowed: %s", qPrintable(m_configFile));
-    return;
-  }
-
-  if (!QFileInfo::exists(m_configFile)) {
-    LOG_ERR("cannot apply watchdog command: config file does not exist: %s", qPrintable(m_configFile));
+  // This includes paths persisted before the upgrade. Never probe an
+  // arbitrary client path from the service, even to check its existence.
+  if (!deskflow::ipcSecurity::trustedServiceSettings(m_configFile)) {
+    LOG_ERR("service mode requires protected machine-wide Deskflow settings");
     return;
   }
 
@@ -90,7 +91,8 @@ void DaemonApp::applyWatchdogCommand() const
   }
 
   const auto corePath = QStringLiteral("%1/%2").arg(QCoreApplication::applicationDirPath(), kCoreBinName);
-  const auto command = QStringLiteral("\"%1\" %2 --settings \"%3\"").arg(corePath, modeArg, m_configFile).toStdString();
+  const auto command =
+      QStringLiteral("\"%1\" %2 --settings \"%3\"").arg(corePath, modeArg, m_configFile).toStdWString();
 
   LOG_DEBUG("applying watchdog command (elevate: %s)", elevate ? "yes" : "no");
   m_pWatchdog->setProcessConfig(command, elevate);
@@ -108,7 +110,7 @@ void DaemonApp::clearWatchdogCommand()
   Settings::setValue(Settings::Daemon::ConfigFile);
 
 #if defined(Q_OS_WIN)
-  m_pWatchdog->setProcessConfig("", false);
+  m_pWatchdog->setProcessConfig(L"", false);
 #else
   LOG_ERR("clearing watchdog command not implemented on this platform");
 #endif

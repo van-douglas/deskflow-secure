@@ -230,4 +230,20 @@ void ClipboardTests::equalClipboards()
   clipboard2.close();
 }
 
+void ClipboardTests::skipUnknownFormats()
+{
+  Clipboard clipboard;
+  QByteArray bytes;
+  QDataStream out(&bytes, QIODevice::WriteOnly);
+  out << quint32(3) << quint32(IClipboard::Format::TotalFormats) << quint32(0);
+  out << quint32(UINT32_MAX) << quint32(1) << quint8('x');
+  out << quint32(IClipboard::Format::Text) << quint32(1) << quint8('y');
+  clipboard.unmarshall(bytes.toStdString(), 0);
+  QVERIFY(clipboard.open(0));
+  QCOMPARE(clipboard.get(IClipboard::Format::Text), "y");
+  QVERIFY(!clipboard.has(IClipboard::Format::HTML));
+  QVERIFY(!clipboard.has(IClipboard::Format::Bitmap));
+  clipboard.close();
+}
+
 QTEST_MAIN(ClipboardTests)

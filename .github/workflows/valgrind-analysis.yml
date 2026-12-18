@@ -4,10 +4,13 @@ on:
   workflow_dispatch:
   workflow_call:
 
+permissions:
+  contents: read
+
 jobs:
   valgrind-analysis:
     runs-on: ubuntu-latest
-    container: debian:trixie-slim
+    container: debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
     timeout-minutes: 10
 
     steps:
@@ -16,8 +19,11 @@ jobs:
           apt update -qqq > /dev/null
           apt install -qqq git valgrind > /dev/null
 
-      - name: Fancy Checkout
-        uses: sithlord48/fancy-checkout@v2
+      - name: Checkout with history
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
 
       - name: Install dependencies
         uses: ./.github/actions/install-dependencies
@@ -33,20 +39,3 @@ jobs:
       - name: Valgrind unit tests
         id: unittests
         uses: ./.github/actions/run-valgrind
-        with:
-          executable: ctest --test-dir  "build/src/unittests"
-
-      - name: Set job summary
-        run: |
-          backticks='```'
-          message=$(cat <<EOF
-          ## Valgrind summary
-
-          ### Unit tests
-          $backticks
-          ${{ steps.unittests.outputs.summary }}
-          $backticks
-          EOF
-          )
-
-          echo "$message" >> $GITHUB_STEP_SUMMARY

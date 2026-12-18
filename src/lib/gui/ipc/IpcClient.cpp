@@ -6,6 +6,8 @@
 
 #include "IpcClient.h"
 
+#include "common/Constants.h"
+#include "common/IpcSecurity.h"
 #include "common/VersionInfo.h"
 
 #include <QDebug>
@@ -17,205 +19,143 @@ namespace deskflow::gui::ipc {
 IpcClient::IpcClient(QObject *parent, const QString &socketName, const QString &typeName)
     : QObject(parent),
       m_socket{new QLocalSocket(this)},
-      m_socketName(socketName), // NOSONAR - Qt memory
+      m_socketName(ipcSecurity::endpoint(socketName)),
       m_typeName(typeName)
 {
+  m_socket->setReadBufferSize(ipcSecurity::kMaxFrameBytes);
+  m_frameTimer.setSingleShot(true);
+  m_frameTimer.setInterval(ipcSecurity::kFrameTimeoutMs);
+  m_retryTimer.setSingleShot(true);
+  connect(&m_frameTimer, &QTimer::timeout, this, &IpcClient::failConnection);
+  connect(&m_retryTimer, &QTimer::timeout, this, &IpcClient::attemptConnection);
+  connect(m_socket, &QLocalSocket::connected, this, &IpcClient::handleConnectionSuccess);
   connect(m_socket, &QLocalSocket::disconnected, this, &IpcClient::handleDisconnected);
-  connect(m_socket, &QLocalSocket::errorOccurred, this, &IpcClient::handleErrorOccurred);
+  connect(m_socket, &QLocalSocket::errorOccurred, this, &IpcClient::handleDisconnected);
   connect(m_socket, &QLocalSocket::readyRead, this, &IpcClient::handleReadyRead);
 }
 
-void IpcClient::connectToServer()
+void IpcClient::connectToServer(qint64 expectedPid)
 {
-  if (m_state == State::Connecting) {
-    qWarning().noquote() << QStringLiteral("%1 ipc client already connecting to server").arg(m_typeName);
+  if (m_state == State::Connecting || m_state == State::Handshaking) {
     return;
   }
-
-  if (m_state != State::Unconnected) {
-    qDebug().noquote() << QStringLiteral("%1 ipc client not in unconnected state, disconnecting").arg(m_typeName);
-    disconnectFromServer();
-  }
-
-  if (m_socket->state() != QLocalSocket::UnconnectedState) {
-    qWarning().noquote(
-    ) << QStringLiteral("%1 ipc client socket not in unconnected state, disconnecting").arg(m_typeName);
-    disconnectFromServer();
-  }
-
+  m_expectedPid = expectedPid;
   m_retryCount = 0;
   attemptConnection();
 }
 
 void IpcClient::attemptConnection()
 {
-  if (const int retryLimit = 10; m_retryCount >= retryLimit) {
-    qWarning().noquote() << QStringLiteral("%1 ipc client failed to connect after %2 attempts")
-                                .arg(m_typeName, QString::number(retryLimit));
-    m_state = State::Unconnected;
-    Q_EMIT connectionFailed();
-    return;
-  }
-
-  if (m_retryCount == 0) {
-    qDebug().noquote() << QStringLiteral("%1 ipc client connecting to server: %2").arg(m_typeName, m_socketName);
-  } else {
-    qDebug().noquote() << QStringLiteral("%1 ipc client retrying connection, attempt: %2")
-                              .arg(m_typeName, QString::number(m_retryCount + 1));
-  }
-
+  disconnectFromServer();
   m_state = State::Connecting;
-  m_retryCount++;
-
-  connect(
-      m_socket, &QLocalSocket::connected, this, &IpcClient::handleConnectionSuccess,
-      static_cast<Qt::ConnectionType>(Qt::SingleShotConnection | Qt::UniqueConnection)
-  );
-
-  connect(
-      m_socket, &QLocalSocket::errorOccurred, this, &IpcClient::handleConnectionFailure,
-      static_cast<Qt::ConnectionType>(Qt::SingleShotConnection | Qt::UniqueConnection)
-  );
-
+  ++m_retryCount;
+  m_frameTimer.start();
   m_socket->connectToServer(m_socketName);
 }
 
 void IpcClient::disconnectFromServer()
 {
+  m_frameTimer.stop();
+  m_retryTimer.stop();
   m_state = State::Disconnecting;
-  qDebug().noquote() << QStringLiteral("%1 ipc client disconnecting from server").arg(m_typeName);
-  m_socket->disconnectFromServer();
+  m_socket->abort();
   m_state = State::Unconnected;
+}
+
+void IpcClient::failConnection()
+{
+  disconnectFromServer();
+  qWarning() << m_typeName << "IPC connection failed";
+  Q_EMIT connectionFailed();
 }
 
 void IpcClient::handleDisconnected()
 {
-  if (m_state == State::Connecting) {
-    return;
-  }
-
-  qDebug().noquote() << QStringLiteral("%1 ipc client disconnected from server").arg(m_typeName);
-  const auto wasConnected = m_state == State::Connected;
-  m_state = State::Unconnected;
-
-  if (wasConnected) {
-    Q_EMIT connectionFailed();
+  if (m_state == State::Connecting && m_retryCount < 10) {
+    m_frameTimer.stop();
+    m_retryTimer.start(500);
+  } else if (m_state != State::Unconnected && m_state != State::Disconnecting) {
+    failConnection();
   }
 }
 
-void IpcClient::handleErrorOccurred()
+void IpcClient::handleConnectionSuccess()
 {
-  if (m_state == State::Connecting) {
+  if (m_state != State::Connecting ||
+      !ipcSecurity::authorizedServer(m_socket->socketDescriptor(), m_socketName == kDaemonIpcName, m_expectedPid)) {
+    failConnection();
     return;
   }
-
-  qWarning().noquote() << QStringLiteral("%1 ipc client error: %2").arg(m_typeName, m_socket->errorString());
-
-  if (m_state == State::Connected) {
-    disconnectFromServer();
-    Q_EMIT connectionFailed();
+  m_state = State::Handshaking;
+  const auto hello = QStringLiteral("hello=%1+%2\n").arg(kVersion, kVersionGitSha).toUtf8();
+  if (m_socket->write(hello) != hello.size()) {
+    failConnection();
   }
 }
 
 void IpcClient::handleReadyRead()
 {
-  QByteArray data = m_readBuffer + m_socket->readAll();
-  m_readBuffer.clear();
-
-  while (data.contains('\n')) {
-    const auto index = data.indexOf('\n');
-    const auto message = QString::fromUtf8(data.left(index));
-    data.remove(0, index + 1);
-
-    qDebug().noquote() << QStringLiteral("%1 ipc client message: %2").arg(m_typeName, message);
-    const auto parts = message.split('=');
-    if (parts.isEmpty()) {
-      qWarning().noquote() << QStringLiteral("%1 ipc client got invalid message: %2").arg(m_typeName, message);
-      continue;
-    }
-
-    if (m_state == State::Connecting) {
-      handleHandshakeMessage(parts);
-      continue;
-    }
-
-    if (parts.at(0) == QStringLiteral("bye")) {
-      qDebug().noquote() << QStringLiteral("%1 ipc server is shutting down").arg(m_typeName);
-      disconnectFromServer();
-      Q_EMIT serverShutdown();
+  while (m_socket->canReadLine()) {
+    auto frame = m_socket->readLine(ipcSecurity::kMaxFrameBytes + 1);
+    if (!frame.endsWith('\n')) {
+      failConnection();
       return;
     }
-
-    processCommand(parts.at(0), parts);
+    frame.chop(1);
+    if (!ipcSecurity::validFrame(frame)) {
+      failConnection();
+      return;
+    }
+    m_frameTimer.stop();
+    const auto parts = QString::fromUtf8(frame).split('=');
+    if (m_state == State::Handshaking) {
+      handleHandshakeMessage(parts);
+    } else if (m_state == State::Connected) {
+      if (parts.first() == "bye") {
+        disconnectFromServer();
+        Q_EMIT serverShutdown();
+        return;
+      }
+      processCommand(parts.first(), parts);
+    }
+    if (!isConnected()) {
+      return;
+    }
   }
-
-  if (!data.isEmpty()) {
-    m_readBuffer = data;
+  if (m_socket->bytesAvailable() >= ipcSecurity::kMaxFrameBytes) {
+    failConnection();
+  } else if (m_socket->bytesAvailable() && !m_frameTimer.isActive()) {
+    m_frameTimer.start();
   }
 }
 
 void IpcClient::handleHandshakeMessage(const QStringList &parts)
 {
-  if (parts.at(0) == QStringLiteral("error")) {
-    const auto detail = parts.size() >= 2 ? parts.at(1) : QStringLiteral("unknown");
-    qCritical().noquote() << QStringLiteral("%1 ipc server rejected connection: %2").arg(m_typeName, detail);
+  const auto version = QStringLiteral("%1+%2").arg(kVersion, kVersionGitSha);
+  if (parts.first() == "versionMismatch" || (parts.first() == "hello" && parts.value(1) != version)) {
     disconnectFromServer();
-    Q_EMIT connectionFailed();
-    return;
-  }
-
-  const auto versionId = QStringLiteral("%1+%2").arg(kVersion, kVersionGitSha);
-
-  if (parts.at(0) == QStringLiteral("versionMismatch")) {
-    const auto serverVersion = parts.size() >= 2 ? parts.at(1) : QStringLiteral("unknown");
-    qWarning().noquote(
-    ) << QStringLiteral("%1 ipc version mismatch (client: %2, server: %3)").arg(m_typeName, versionId, serverVersion);
-    m_state = State::Connected;
     Q_EMIT versionMismatch();
-    return;
-  }
-
-  if (parts.at(0) != QStringLiteral("hello")) {
-    return;
-  }
-
-  if (parts.size() < 2) {
-    qCritical().noquote() << QStringLiteral("%1 ipc server hello missing version").arg(m_typeName);
-    disconnectFromServer();
     Q_EMIT connectionFailed();
     return;
   }
-
+  if (parts.size() != 2 || parts.first() != "hello") {
+    failConnection();
+    return;
+  }
   m_state = State::Connected;
-  qDebug().noquote() << QStringLiteral("%1 ipc client connected").arg(m_typeName);
   Q_EMIT connected();
-}
-
-void IpcClient::handleConnectionFailure()
-{
-  qWarning().noquote(
-  ) << QStringLiteral("%1 ipc client failed to connect: %2").arg(m_typeName, m_socket->errorString());
-  m_socket->disconnectFromServer();
-  m_state = State::Unconnected;
-  QTimer::singleShot(500, this, &IpcClient::attemptConnection);
-}
-
-void IpcClient::handleConnectionSuccess()
-{
-  const auto versionId = QStringLiteral("%1+%2").arg(kVersion, kVersionGitSha);
-  m_socket->write(QStringLiteral("hello=%1\n").arg(versionId).toUtf8());
-  qDebug().noquote() << QStringLiteral("%1 ipc client sent hello with version: %2").arg(m_typeName, versionId);
 }
 
 void IpcClient::sendMessage(const QString &message)
 {
-  if (m_state != State::Connected) {
-    qWarning().noquote() << QStringLiteral("%1 cannot send command, ipc client not connected").arg(m_typeName);
+  if (!isConnected()) {
     return;
   }
-
-  m_socket->write(message.toUtf8() + "\n");
-  qDebug().noquote() << QStringLiteral("%1 ipc client sent message: %2").arg(m_typeName, message);
+  const auto frame = message.toUtf8();
+  if (!ipcSecurity::validFrame(frame) || m_socket->bytesToWrite() + frame.size() + 1 > ipcSecurity::kMaxQueuedBytes ||
+      m_socket->write(frame + '\n') != frame.size() + 1) {
+    failConnection();
+  }
 }
 
 } // namespace deskflow::gui::ipc

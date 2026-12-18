@@ -1,5 +1,9 @@
 # Deskflow security audit
 
+**Patch update, December 17, 2026.** See the [remediation report](remediation.md) and the **Remediation** sheet in the [Excel workbook](audit-findings.xlsx) for changes to all 18 findings, test results and Windows deployment implications. The sections below describe the original audit.
+
+## Audit baseline
+
 Audited commit `42cb8af242ef9f0b4b64e58a9fba1fd8f07fc7be` on December 17, 2026. The working tree was clean when the audit started.
 
 - [Excel workbook](audit-findings.xlsx) contains prioritized findings, filterable scanner alerts, tool coverage, and the 58 packages resolved by the local Linux executables.

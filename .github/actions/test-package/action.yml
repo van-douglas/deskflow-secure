@@ -13,9 +13,12 @@ runs:
   steps:
     - name: Test package
       shell: bash
+      env:
+        DISTRO: ${{ inputs.like }}
       run: |
         if [ "$RUNNER_OS" == "macOS" ]; then
-          dmg=$(ls build/deskflow-*.dmg | head -1)
+          packages=(build/deskflow-*.dmg)
+          dmg=${packages[0]}
           echo "Y" | hdiutil attach "$dmg" -nobrowse -mountpoint /tmp/deskflow-dmg
           /tmp/deskflow-dmg/Deskflow.app/Contents/MacOS/deskflow-core --version
           hdiutil detach /tmp/deskflow-dmg
@@ -29,16 +32,16 @@ runs:
           "$exe" --version
 
         elif [ "$RUNNER_OS" == "Linux" ]; then
-          if [ "${{inputs.like}}" == "debian" ]; then
+          if [ "$DISTRO" == "debian" ]; then
             apt-get install -y ./build/deskflow-*.deb
-          elif [ "${{inputs.like}}" == "fedora" ]; then
+          elif [ "$DISTRO" == "fedora" ]; then
             dnf install -y build/deskflow-*.rpm
-          elif [ "${{inputs.like}}" == "suse" ]; then
+          elif [ "$DISTRO" == "suse" ]; then
             zypper install -y --allow-unsigned-rpm build/deskflow-*.rpm
-          elif [ "${{inputs.like}}" == "arch" ]; then
+          elif [ "$DISTRO" == "arch" ]; then
             pacman -U --noconfirm build/deskflow-*.pkg.tar.zst
           else
-            echo "Unknown like: ${{inputs.like}}"
+            echo "Unknown like: $DISTRO"
             exit 1
           fi
           QT_QPA_PLATFORM=minimal deskflow-core --version

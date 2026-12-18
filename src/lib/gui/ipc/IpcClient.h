@@ -7,6 +7,7 @@
 #pragma once
 
 #include <QObject>
+#include <QTimer>
 
 class QLocalSocket;
 
@@ -21,13 +22,14 @@ class IpcClient : public QObject
   {
     Unconnected,
     Connecting,
+    Handshaking,
     Connected,
     Disconnecting,
   };
 
 public:
   explicit IpcClient(QObject *parent, const QString &socketName, const QString &typeName);
-  void connectToServer();
+  void connectToServer(qint64 expectedPid = 0);
   void disconnectFromServer();
 
   bool isConnected() const
@@ -43,7 +45,6 @@ Q_SIGNALS:
 
 private Q_SLOTS:
   void handleDisconnected();
-  void handleErrorOccurred();
   void handleReadyRead();
 
 protected:
@@ -59,12 +60,14 @@ private:
   void attemptConnection();
   void handleHandshakeMessage(const QStringList &parts);
   void handleConnectionSuccess();
-  void handleConnectionFailure();
+  void failConnection();
 
   QLocalSocket *m_socket;
   State m_state{State::Unconnected};
   QString m_socketName;
-  QByteArray m_readBuffer;
+  qint64 m_expectedPid = 0;
+  QTimer m_frameTimer;
+  QTimer m_retryTimer;
   int m_retryCount{0};
   QString m_typeName;
 };

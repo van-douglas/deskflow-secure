@@ -8,6 +8,7 @@
 
 #include "base/Log.h"
 #include "common/Constants.h"
+#include "common/LogLevel.h"
 
 #include <QLocalSocket>
 
@@ -25,6 +26,11 @@ DaemonIpcServer::DaemonIpcServer(QObject *parent, const QString &logFilename)
 
 void DaemonIpcServer::processCommand(QLocalSocket *clientSocket, const QString &command, const QStringList &parts)
 {
+  const bool hasArgument = command == "logLevel" || command == "configFile";
+  if (parts.size() != (hasArgument ? 2 : 1)) {
+    writeToClientSocket(clientSocket, kErrorMessage);
+    return;
+  }
   if (command == QStringLiteral("logLevel")) {
     processLogLevel(clientSocket, parts);
   } else if (command == QStringLiteral("configFile")) {
@@ -58,8 +64,8 @@ void DaemonIpcServer::processLogLevel(QLocalSocket *&clientSocket, const QString
   }
 
   const auto &logLevel = messageParts.at(1);
-  if (logLevel.isEmpty()) {
-    LOG_ERR("daemon ipc server got empty log level");
+  if (!LogLevel::logLevelOptions().contains(logLevel, Qt::CaseInsensitive)) {
+    LOG_ERR("daemon ipc server got invalid log level");
     writeToClientSocket(clientSocket, kErrorMessage);
     return;
   }

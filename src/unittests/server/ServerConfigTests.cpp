@@ -161,4 +161,14 @@ void ServerConfigTests::equalityCheck_diff_neighbours3()
   QVERIFY(a != b);
 }
 
+void ServerConfigTests::keyInfoOwnership()
+{
+  using Info = IKeyState::KeyInfo;
+  InputFilter::KeystrokeCondition condition(nullptr, Info::alloc(1, 2, 3, 4));
+  QCOMPARE(condition.getKey(), 1);
+  InputFilter::KeystrokeAction action(nullptr, Info::alloc(2, 3, 4, 5, {"a long destination string"}), true);
+  action.adoptInfo(Info::alloc(3, 4, 5, 6));
+  QCOMPARE(action.getInfo()->m_key, 3);
+}
+
 QTEST_MAIN(ServerConfigTests)

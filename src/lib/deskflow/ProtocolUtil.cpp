@@ -15,6 +15,7 @@
 #include <iterator>
 
 #include <cstring>
+#include <utility>
 #include <vector>
 
 //
@@ -190,11 +191,6 @@ void ProtocolUtil::vreadf(deskflow::IStream *stream, const char *fmt, va_list ar
 
       case 's': {
         std::string *destination = va_arg(args, std::string *);
-
-        if (len > PROTOCOL_MAX_STRING_LENGTH) {
-          LOG_ERR("read: string length exceeds maximum allowed size: %u", len);
-          throw BadClientException("Too long message received");
-        }
 
         readBytes(stream, len, destination);
         break;
@@ -515,52 +511,26 @@ uint32_t ProtocolUtil::readVectorSize(deskflow::IStream *stream)
 
 void ProtocolUtil::readBytes(deskflow::IStream *stream, uint32_t len, std::string *destination)
 {
-  // read the string length
-  uint8_t buffer[128];
-
-  // when string length is 0, this implies that the size of the string is
-  // variable and will be embedded in the stream.
+  // Capture the packet budget before consuming the prefix. Reading the
+  // last byte of a packet may advance the filter to the next packet.
+  auto remaining = stream->getSize();
   if (len == 0) {
+    if (remaining < sizeof(uint32_t)) {
+      throw XIOReadMismatch();
+    }
     len = read4BytesInt(stream);
+    remaining -= sizeof(uint32_t);
   }
 
-  // use a fixed size buffer if its big enough
-  const bool useFixed = (len <= sizeof(buffer));
-
-  // allocate a buffer to read the data
-  uint8_t *sBuffer = buffer;
-  if (!useFixed) {
-    try {
-      sBuffer = new uint8_t[len];
-    } catch (std::bad_alloc &exception) {
-      // Added try catch due to GHSA-chfm-333q-gfpp
-      LOG_ERR("bad alloc, unable to allocate memory %d bytes", len);
-      LOG_DEBUG("bad_alloc detected: is there enough memory?");
-      throw exception;
-    }
+  if (len > PROTOCOL_MAX_STRING_LENGTH || len > remaining) {
+    LOG_ERR("read: invalid string length: %u", len);
+    throw XIOReadMismatch();
   }
 
-  // read the data
-  try {
-    read(stream, sBuffer, len);
-  } catch (...) {
-    if (!useFixed) {
-      delete[] sBuffer;
-    }
-    throw;
-  }
-
-  LOG_VERBOSE("readf: read %d byte string", len);
-
-  // save the data
-
+  std::string bytes(len, '\0');
+  read(stream, bytes.data(), len);
   if (destination) {
-    destination->assign((const char *)sBuffer, len);
-  }
-
-  // release the buffer
-  if (!useFixed) {
-    delete[] sBuffer;
+    *destination = std::move(bytes);
   }
 }
 

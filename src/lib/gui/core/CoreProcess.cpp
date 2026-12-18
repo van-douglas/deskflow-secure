@@ -8,6 +8,7 @@
 #include "CoreProcess.h"
 
 #include "common/ExitCodes.h"
+#include "common/IpcSecurity.h"
 #include "gui/ipc/CoreIpcClient.h"
 #include "gui/ipc/DaemonIpcClient.h"
 
@@ -152,16 +153,8 @@ void CoreProcess::checkExistingProcess()
     qInfo("existing core has matching version, leaving it running");
     client->deleteLater();
   });
-  connect(client, &ipc::CoreIpcClient::versionMismatch, this, [client] {
-    qInfo("existing core has mismatched version, asking it to stop");
-    client->sendStop();
-  });
-  connect(client, &ipc::CoreIpcClient::serverShutdown, this, [this, client] {
-    qInfo("existing core stopped successfully");
-    client->deleteLater();
-    setProcessState(ProcessState::RetryPending);
-    m_retryTimer.setSingleShot(true);
-    m_retryTimer.start(kRetryDelay);
+  connect(client, &ipc::CoreIpcClient::versionMismatch, this, [] {
+    qWarning("existing core has a different version, close it before restarting");
   });
   connect(client, &ipc::CoreIpcClient::connectionFailed, this, [client] {
     qCritical("could not contact existing core");
@@ -250,6 +243,15 @@ void CoreProcess::startProcessFromDaemon()
   }
 
   const auto configFile = Settings::settingsFile();
+#ifdef Q_OS_WIN
+  if (!ipcSecurity::privilegedProcess() || !ipcSecurity::trustedServiceSettings(configFile)) {
+    qCritical("service mode requires an elevated GUI and admin-protected ProgramData/Deskflow/Deskflow.conf");
+    setProcessState(ProcessState::Stopped);
+    setConnectionState(ConnectionState::Disconnected);
+    Q_EMIT error(Error::StartFailed);
+    return;
+  }
+#endif
   qInfo("sending start to daemon (config file: %s)", qPrintable(configFile));
 
   auto sendStart = [this, configFile] {
@@ -463,7 +465,12 @@ void CoreProcess::start(std::optional<ProcessMode> processModeOption)
             m_coreIpcClient = nullptr;
           }
 
+          const bool desktop = m_lastProcessMode == ProcessMode::Desktop;
+          if (desktop && (!m_process || m_process->processId() <= 0)) {
+            return;
+          }
           m_coreIpcClient = new ipc::CoreIpcClient(this);
+          ++m_ipcGeneration;
 
           // queued so a modal dialog opened by a handler can't block readyRead and strand later messages
           connect(
@@ -483,7 +490,7 @@ void CoreProcess::start(std::optional<ProcessMode> processModeOption)
               m_coreIpcClient = nullptr;
           });
 
-          m_coreIpcClient->connectToServer();
+          m_coreIpcClient->connectToServer(desktop ? m_process->processId() : 0);
         });
       },
       static_cast<Qt::ConnectionType>(Qt::SingleShotConnection | Qt::QueuedConnection)
@@ -624,8 +631,16 @@ void CoreProcess::setProcessState(ProcessState state)
   Q_EMIT processStateChanged(state);
 }
 
+bool CoreProcess::isCurrentIpcSession(quint64 generation) const
+{
+  return isStarted() && m_coreIpcClient && m_coreIpcClient->isConnected() && generation == m_ipcGeneration;
+}
+
 void CoreProcess::onCoreIpcMessageReceived(const QString &command, const QString &args)
 {
+  if (sender() != m_coreIpcClient || !isCurrentIpcSession(m_ipcGeneration)) {
+    return;
+  }
   if (command == "connectionState") {
     const auto metaEnum = QMetaEnum::fromType<ConnectionState>();
     bool ok = false;
@@ -659,7 +674,10 @@ void CoreProcess::onCoreIpcMessageReceived(const QString &command, const QString
   } else if (command == "retryIn") {
     Q_EMIT retryIn(args.toInt());
   } else if (command == "peerFingerprint") {
-    Q_EMIT peerFingerprint(args);
+    static const QRegularExpression fingerprint(QStringLiteral("\\A[0-9a-fA-F]{64}\\z"));
+    if (fingerprint.match(args).hasMatch()) {
+      Q_EMIT peerFingerprint(args, m_ipcGeneration);
+    }
   } else if (command == "missingKeyboardLayouts") {
     Q_EMIT missingKeyboardLayouts(args);
   }

@@ -863,7 +863,7 @@ void MainWindow::handleMissingKeyboardLayouts(const QString &layouts)
   }
 }
 
-void MainWindow::handlePeerFingerprint(const QString &fingerprint)
+void MainWindow::handlePeerFingerprint(const QString &fingerprint, quint64 generation)
 {
   const auto sha256Text = QString(fingerprint).remove(':');
   const Fingerprint sha256 = {QCryptographicHash::Sha256, QByteArray::fromHex(sha256Text.toLatin1())};
@@ -884,7 +884,6 @@ void MainWindow::handlePeerFingerprint(const QString &fingerprint)
 
   if (isClient) {
     m_checkedServers.append(sha256Text);
-    m_coreProcess.stop();
   } else {
     m_checkedClients.append(sha256Text);
   }
@@ -892,7 +891,15 @@ void MainWindow::handlePeerFingerprint(const QString &fingerprint)
   auto mode = isClient ? FingerprintDialogMode::Client : FingerprintDialogMode::Server;
   FingerprintDialog fingerprintDialog(this, m_fingerprint, mode, sha256);
 
-  if (fingerprintDialog.exec() == QDialog::Accepted) {
+  const bool accepted = fingerprintDialog.exec() == QDialog::Accepted;
+  if (!m_coreProcess.isCurrentIpcSession(generation) || isClient != (m_coreProcess.mode() == CoreMode::Client)) {
+    (isClient ? m_checkedServers : m_checkedClients).removeAll(sha256Text);
+    return;
+  }
+  if (!accepted && isClient) {
+    m_coreProcess.stop();
+  }
+  if (accepted) {
     db.addTrusted(sha256);
     if (!db.write(trustedFingerprintDatabase())) {
       qCritical().noquote() << "unable to write fingerprint to db:" << trustedFingerprintDatabase();
@@ -901,7 +908,7 @@ void MainWindow::handlePeerFingerprint(const QString &fingerprint)
     }
     if (isClient) {
       m_checkedServers.removeAll(sha256Text);
-      m_coreProcess.start();
+      m_coreProcess.restart();
     } else {
       m_checkedClients.removeAll(sha256Text);
     }

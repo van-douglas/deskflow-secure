@@ -299,22 +299,14 @@ bool SecureSocket::loadCertificate(const QString &filename)
     return false;
   }
 
-  if (!QFile::exists(filename)) {
-    std::string errorMsg("tls certificate doesn't exist: ");
-    errorMsg.append(filename.toStdString());
-    SslLogger::logError(errorMsg);
+  QFile file(filename);
+  if (!file.open(QFile::ReadOnly)) {
+    SslLogger::logError("could not open tls certificate");
     return false;
   }
 
-  const auto fName = filename.toStdString();
-
-  if (SSL_CTX_use_certificate_file(m_ssl->m_context, fName.c_str(), SSL_FILETYPE_PEM) <= 0) {
-    SslLogger::logError("could not use tls certificate");
-    return false;
-  }
-
-  if (SSL_CTX_use_PrivateKey_file(m_ssl->m_context, fName.c_str(), SSL_FILETYPE_PEM) <= 0) {
-    SslLogger::logError("could not use tls private key");
+  if (!deskflow::loadPemCertificate(m_ssl->m_context, file)) {
+    SslLogger::logError("could not read tls certificate and private key with safe permissions");
     return false;
   }
 

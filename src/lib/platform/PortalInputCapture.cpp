@@ -323,7 +323,8 @@ void PortalInputCapture::setupSession(XdpInputCaptureSession *session)
   }
 
   // Socket ownership is transferred to the EiComputer
-  m_events->addEvent(Event(EventTypes::EIConnected, m_computer->getEventTarget(), EiComputer::EiConnectInfo::alloc(fd))
+  m_events->addEvent(
+      Event(EventTypes::EIConnected, m_computer->getEventTarget(), EiComputer::EiConnectInfo::alloc(fd))
   );
 
   using enum Signal;
@@ -609,7 +610,7 @@ gboolean PortalInputCapture::initSession()
     xdp_session_request_clipboard(xdp_input_capture_session_get_session(session));
     xdp_input_capture_session_set_session_persistence(session, XDP_INPUT_CAPTURE_SESSION_PERSISTENCE_PERSISTENT);
     if (auto sessionToken = Settings::value(Settings::Server::XdpRestoreToken).toByteArray(); !sessionToken.isEmpty()) {
-      xdp_input_capture_session_set_restore_token(session, strdup(sessionToken.data()));
+      xdp_input_capture_session_set_restore_token(session, sessionToken.constData());
     }
     xdp_input_capture_session_start(
         m_session,

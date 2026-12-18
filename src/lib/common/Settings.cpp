@@ -9,6 +9,7 @@
 #include "LogLevel.h"
 #include "NetworkProtocol.h"
 #include "UrlConstants.h"
+#include "common/IpcSecurity.h"
 #include "common/KeyboardModifier.h"
 
 #include <QCoreApplication>
@@ -81,7 +82,17 @@ Settings::Settings(QObject *parent) : QObject(parent), m_settingsWatcher{new QFi
 #endif
   else if (QFile(UserSettingFile).exists())
     fileToLoad = UserSettingFile;
+#ifdef Q_OS_WIN
+  // A privileged process must not load an unprotected ProgramData fallback
+  // during initialization, before the IPC start request is checked.
+  else if (
+      (!deskflow::ipcSecurity::privilegedProcess() ||
+       deskflow::ipcSecurity::trustedServiceSettings(SystemSettingFile)) &&
+      QFile(SystemSettingFile).exists()
+  )
+#else
   else if (QFile(SystemSettingFile).exists())
+#endif
     fileToLoad = SystemSettingFile;
   else
     fileToLoad = UserSettingFile;

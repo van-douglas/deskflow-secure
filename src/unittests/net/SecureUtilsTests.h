@@ -10,6 +10,7 @@ class SecureUtilsTests : public QObject
 {
   Q_OBJECT
 private Q_SLOTS:
+  void privateKeyPermissions();
   void checkHex();
   void checkArt();
 };

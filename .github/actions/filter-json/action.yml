@@ -7,11 +7,11 @@ inputs:
     required: true
 
   condition:
-    description: "A condition to determine if the JSON should be filtered"
+    description: "Whether to apply the filter (true or false)"
     required: true
 
   jq-filter:
-    description: "A `jq` filter to run on the JSON"
+    description: "A trusted jq program returning a single JSON value"
     required: true
 
 outputs:
@@ -24,14 +24,19 @@ runs:
   steps:
     - id: filter
       shell: bash
+      env:
+        JSON_FILE: ${{ inputs.json-file }}
+        CONDITION: ${{ inputs.condition }}
+        JQ_FILTER: ${{ inputs.jq-filter }}
       run: |
-        json_file="${{ inputs.json-file }}"
-        if [ ${{ inputs.condition }} ]; then
-          echo "Filtering JSON"
-          json=$(jq '${{ inputs.jq-filter }}' $json_file)
-        else
-          echo "Not filtering JSON"
-          json=$(cat $json_file)
-        fi
-        echo $json
-        echo "json=$(echo $json)" >> $GITHUB_OUTPUT
+        set -euo pipefail
+        case "$CONDITION" in
+          true) [[ -n "$JQ_FILTER" && "$JQ_FILTER" != -* ]] || exit 1 ;;
+          false) JQ_FILTER='.' ;;
+          *) exit 1 ;;
+        esac
+        file=$(realpath -- "$JSON_FILE")
+        [[ "$file" == "$GITHUB_WORKSPACE/"* && -f "$file" ]] || exit 1
+        # The caller supplies a trusted jq program. Require exactly one JSON value.
+        json=$(jq -c "$JQ_FILTER" < "$file" | jq -cs 'if length == 1 then .[0] else error("expected one result") end')
+        printf 'json=%s\n' "$json" >> "$GITHUB_OUTPUT"

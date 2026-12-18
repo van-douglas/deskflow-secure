@@ -9,9 +9,11 @@
 
 #include "arch/IArchMultithread.h"
 
+#include <atomic>
 #include <list>
 #include <mutex>
 #include <pthread.h>
+#include <signal.h>
 
 #define ARCH_MULTITHREAD ArchMultithreadPosix
 
@@ -39,16 +41,7 @@ public:
   ArchMultithreadPosix &operator=(ArchMultithreadPosix const &) = delete;
   ArchMultithreadPosix &operator=(ArchMultithreadPosix &&) = delete;
 
-  //! @name manipulators
-  //@{
-
-  void setNetworkDataForCurrentThread(void *);
-
-  //@}
-  //! @name accessors
-  //@{
-
-  void *getNetworkDataForThread(ArchThread);
+  const int *getUnblockPipeForThread(ArchThread thread);
 
   static ArchMultithreadPosix *getInstance();
 
@@ -89,6 +82,7 @@ private:
   void erase(const ArchThreadImpl *thread);
 
   void refThread(ArchThreadImpl *rep);
+  void releaseThread(ArchThread thread);
   void testCancelThreadImpl(ArchThreadImpl *rep);
 
   void doThreadFunc(ArchThread thread);
@@ -107,7 +101,10 @@ private:
   ThreadList m_threadList;
   ThreadID m_nextID = 0;
 
-  pthread_t m_signalThread;
+  pthread_t m_signalThread{};
+  bool m_signalThreadStarted = false;
+  std::atomic_bool m_stopping{false};
+  sigset_t m_oldSignalMask{};
   SignalFunc m_signalFunc[static_cast<int>(ThreadSignal::MaxSignals)];
   void *m_signalUserData[static_cast<int>(ThreadSignal::MaxSignals)];
 };

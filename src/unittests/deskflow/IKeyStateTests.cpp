@@ -9,9 +9,11 @@
 
 #include "deskflow/IKeyState.h"
 
+#include <memory>
+
 void IKeyStateTests::allocDestination()
 {
-  auto info = IKeyState::KeyInfo::alloc(1, 2, 3, 4, {"test1", "test2"});
+  std::unique_ptr<IKeyState::KeyInfo> info(IKeyState::KeyInfo::alloc(1, 2, 3, 4, {"test1", "test2"}));
   QCOMPARE(info->m_computers, ":test1:test2:");
 }
 

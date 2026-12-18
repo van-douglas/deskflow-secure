@@ -21,6 +21,9 @@ env:
   PACKAGE_PATH: ./dist
   CMAKE_CONFIGURE: "cmake -Bbuild -DCMAKE_BUILD_TYPE=Release -DSKIP_BUILD_TESTS=ON -DCMAKE_COMPILE_WARNING_AS_ERROR=ON"
 
+permissions:
+  contents: read
+
 jobs:
   # Quality gate to allow PR merge, used in the branch protection rules.
   ci-passed:
@@ -30,12 +33,11 @@ jobs:
 
     steps:
       - name: Check all steps passed
+        env:
+          PASSED: ${{ needs.main-build.result == 'success' && needs.test-results.result == 'success' && needs.unix.result == 'success' && needs.flatpak.result == 'success' }}
         run: |
-          if [[ ${{needs.main-build.result}} == 'success' && ${{needs.test-results.result}} == 'success' && ${{needs.unix.result}} == 'success' && ${{needs.flatpak.result}} == 'success' ]]; then
-            echo "✅ CI passed" > $GITHUB_STEP_SUMMARY
-          else
-            exit 1
-          fi
+          [ "$PASSED" = true ] || exit 1
+          echo "✅ CI passed" > "$GITHUB_STEP_SUMMARY"
 
   # Summary of test results, combined from test result artifacts.
   # Runs even if the tests fail to provide a summary of the failures.
@@ -48,7 +50,9 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
 
       - name: Test summary
         uses: ./.github/actions/test-summary
@@ -58,10 +62,12 @@ jobs:
     timeout-minutes: 5
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
 
       - name: REUSE Compliance Check
-        uses: fsfe/reuse-action@v5
+        uses: fsfe/reuse-action@bb774aa972c2a89ff34781233d275075cbddf542 # v5
 
   lint-clang:
     needs: [lint-reuse]
@@ -70,7 +76,9 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
 
       - name: Lint Checker
         uses: ./.github/actions/lint-clang
@@ -84,8 +92,8 @@ jobs:
     needs: lint-clang
     name: ${{ matrix.target.name }}
     runs-on: ${{ matrix.target.runs-on }}
-    permissions:
-      contents: write
+    env:
+      DISTRO: ${{ matrix.target.like }}
     container: ${{ matrix.target.container }}
     timeout-minutes: ${{ matrix.target.timeout }}
     strategy:
@@ -125,105 +133,105 @@ jobs:
 
           - name: "debian-x86_64"
             runs-on: ubuntu-latest
-            container: debian:stable-slim
+            container: debian:stable-slim@sha256:a64d9dbf633e2a2503afac76be521dc25d9b5765150b30d31a3914d4ae969cab
             like: "debian"
             timeout: 20
             config-args: "-G Ninja -DCMAKE_INSTALL_PREFIX=/usr"
 
           - name: "debian-arm64"
             runs-on: ubuntu-24.04-arm
-            container: debian:stable-slim
+            container: debian:stable-slim@sha256:a64d9dbf633e2a2503afac76be521dc25d9b5765150b30d31a3914d4ae969cab
             like: "debian"
             timeout: 20
             config-args: "-G Ninja -DCMAKE_INSTALL_PREFIX=/usr"
 
           - name: "debian-testing-x86_64"
             runs-on: ubuntu-latest
-            container: debian:testing-slim
+            container: debian:testing-slim@sha256:501494a9e260de3e9e8989acab51064bbf4235f10cca22957df12d89f3023e12
             like: "debian"
             timeout: 20
             config-args: "-G Ninja -DCMAKE_INSTALL_PREFIX=/usr"
 
           - name: "debian-testing-arm64"
             runs-on: ubuntu-24.04-arm
-            container: debian:testing-slim
+            container: debian:testing-slim@sha256:501494a9e260de3e9e8989acab51064bbf4235f10cca22957df12d89f3023e12
             like: "debian"
             timeout: 20
             config-args: "-G Ninja -DCMAKE_INSTALL_PREFIX=/usr"
 
           - name: "fedora-stable-x86_64"
             runs-on: ubuntu-latest
-            container: fedora:latest
+            container: fedora:latest@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c
             like: "fedora"
             timeout: 20
             config-args: "-G Ninja -DCMAKE_INSTALL_PREFIX=/usr"
 
           - name: "fedora-stable-arm64"
             runs-on: ubuntu-24.04-arm
-            container: fedora:latest
+            container: fedora:latest@sha256:a7d72ba2745b100a3351087472e5ee7b2450af7cf331e7673007e3817612839c
             like: "fedora"
             timeout: 20
             config-args: "-G Ninja -DCMAKE_INSTALL_PREFIX=/usr"
 
           - name: "fedora-rawhide-x86_64"
             runs-on: ubuntu-latest
-            container: fedora:rawhide
+            container: fedora:rawhide@sha256:78bb31de333664aa76c4bf54306791cd294c0bd4fbcfc4346e2286261de544c4
             like: "fedora"
             timeout: 20
             config-args: "-G Ninja -DCMAKE_INSTALL_PREFIX=/usr"
 
           - name: "fedora-rawhide-arm64"
             runs-on: ubuntu-24.04-arm
-            container: fedora:rawhide
+            container: fedora:rawhide@sha256:78bb31de333664aa76c4bf54306791cd294c0bd4fbcfc4346e2286261de544c4
             like: "fedora"
             timeout: 20
             config-args: "-G Ninja -DCMAKE_INSTALL_PREFIX=/usr"
 
           - name: "opensuse-x86_64"
             runs-on: ubuntu-latest
-            container: opensuse/tumbleweed:latest
+            container: opensuse/tumbleweed:latest@sha256:3b13a4d1f53e2446c2c635e014be76bf8d7a12be7a7c0461e50b7b6be8fe7c8a
             like: "suse"
             timeout: 20
             config-args: "-G Ninja -DCMAKE_INSTALL_PREFIX=/usr"
 
           - name: "opensuse-arm64"
             runs-on: ubuntu-24.04-arm
-            container: opensuse/tumbleweed:latest
+            container: opensuse/tumbleweed:latest@sha256:3b13a4d1f53e2446c2c635e014be76bf8d7a12be7a7c0461e50b7b6be8fe7c8a
             like: "suse"
             timeout: 20
             config-args: "-G Ninja -DCMAKE_INSTALL_PREFIX=/usr"
 
           - name: "archlinux-x86_64"
             runs-on: ubuntu-latest
-            container: archlinux:latest
+            container: archlinux:latest@sha256:41533ff3bb032b592d715e3b9cb77853bb2135778af096eb618cec6e80eac08c
             like: "arch"
             timeout: 20
             config-args: "-G Ninja -DCMAKE_INSTALL_PREFIX=/usr -DBUILD_DEV_DOCS=ON"
 
           - name: "ubuntu-latest-x86_64"
             runs-on: ubuntu-latest
-            container: ubuntu:latest
+            container: ubuntu:latest@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
             like: "debian"
             timeout: 20
             config-args: "-G Ninja -DCMAKE_INSTALL_PREFIX=/usr"
 
           - name: "ubuntu-latest-arm64"
             runs-on: ubuntu-24.04-arm
-            container: ubuntu:latest
+            container: ubuntu:latest@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
             like: "debian"
             timeout: 20
             config-args: "-G Ninja -DCMAKE_INSTALL_PREFIX=/usr"
 
           - name: "ubuntu-devel-x86_64"
             runs-on: ubuntu-latest
-            container: ubuntu:devel
+            container: ubuntu:devel@sha256:b64697216c22662a1a233b17efe743e2776cc7f2f01dfa708741ecff17e263a1
             like: "debian"
             timeout: 20
             config-args: "-G Ninja -DCMAKE_INSTALL_PREFIX=/usr"
 
           - name: "ubuntu-devel-arm64"
             runs-on: ubuntu-24.04-arm
-            container: ubuntu:devel
+            container: ubuntu:devel@sha256:b64697216c22662a1a233b17efe743e2776cc7f2f01dfa708741ecff17e263a1
             like: "debian"
             timeout: 20
             config-args: "-G Ninja -DCMAKE_INSTALL_PREFIX=/usr"
@@ -233,28 +241,29 @@ jobs:
         if: ${{ matrix.target.container }}
         shell: bash
         run: |
-          if [ "${{matrix.target.like}}" == "debian" ]; then
+          if [ "$DISTRO" == "debian" ]; then
             apt update -qqq > /dev/null && apt install -qqq git devscripts > /dev/null
-          elif [ "${{matrix.target.like}}" == "fedora" ]; then
+          elif [ "$DISTRO" == "fedora" ]; then
             dnf install -y git
-          elif [ "${{matrix.target.like}}" == "suse" ]; then
+          elif [ "$DISTRO" == "suse" ]; then
             zypper refresh
             zypper install -y --force-resolution git
-          elif [ "${{matrix.target.like}}" == "arch" ]; then
+          elif [ "$DISTRO" == "arch" ]; then
             pacman -Syu --noconfirm git
           else
-            echo "Unknown: ${{matrix.target.like}}"
+            echo "Unknown: $DISTRO"
           fi
-      # Fancy checkout gets all the tags
-      # it also makes sure we can use git --describe correctly
-      - name: Fancy Checkout
-        uses: sithlord48/fancy-checkout@v2
+      - name: Checkout with history
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
 
       # This effectively runs `vcvarsall.bat`, etc. It's not actually installing
       # VC++ as that's already pre-installed on the Windows runner.
       - name: Setup VC++ environment
         if: ${{ runner.os == 'Windows' }}
-        uses: TheMrMilchmann/setup-msvc-dev@v4
+        uses: TheMrMilchmann/setup-msvc-dev@b01428496a7be6ea8716337c299ffccc9fadc0c8 # v4
         with:
           arch: ${{matrix.target.arch}}
           spectre: true
@@ -272,8 +281,12 @@ jobs:
 
       - name: Configure
         env:
+          VCPKG_CONFIG: ${{ steps.get-deps.outputs.vcpkg-cmake-config }}
           APPLE_CODESIGN_DEV: ${{ ((github.ref == 'refs/heads/master') || (contains(github.ref, '/tags/v'))) && secrets.APPLE_CODESIGN_DEV || '' }}
-        run: ${{env.CMAKE_CONFIGURE}} ${{ matrix.target.config-args }} ${{ steps.get-deps.outputs.vcpkg-cmake-config }} -DPACKAGE_VERSION_LABEL="${{env.DESKFLOW_PACKAGE_VERSION}}"
+        shell: bash
+        run: |
+          read -r -a vcpkg_args <<< "$VCPKG_CONFIG"
+          ${{env.CMAKE_CONFIGURE}} ${{ matrix.target.config-args }} "${vcpkg_args[@]}" -DPACKAGE_VERSION_LABEL="$DESKFLOW_PACKAGE_VERSION"
 
       - name: Import code-signing certificate
         if: runner.os == 'macOS' && ((github.ref == 'refs/heads/master') || (contains(github.ref, '/tags/v')))
@@ -286,7 +299,7 @@ jobs:
       - name: Build
         shell: bash
         run: |
-          if [[ "${{matrix.target.like}}" != "arch" ]]; then
+          if [[ "$DISTRO" != "arch" ]]; then
             if [ "$RUNNER_OS" != "macOS" ]; then
               cmake --build build --config Release -j8 --target package
             else
@@ -311,12 +324,10 @@ jobs:
             cmake --build build --config Release -j8
             useradd -m build
             sudo chown -R build build
-            cd build
+            cd build || exit 1
             sudo -u build makepkg -s
-            export OSNAME=$(cat /etc/os-release | grep ^ID= | sed 's/ID=//g')
-            export ARCH=$(uname -m)
-            mv *.pkg.tar.zst deskflow-${{env.DESKFLOW_PACKAGE_VERSION}}-${OSNAME}-${ARCH}.pkg.tar.zst
-            cd ..
+            arch=$(uname -m)
+            mv ./*.pkg.tar.zst "deskflow-${DESKFLOW_PACKAGE_VERSION}-arch-${arch}.pkg.tar.zst"
           fi
 
       - name: Notarize (macOS)
@@ -350,7 +361,7 @@ jobs:
       - name: Check for unexpected repo changes
         shell: bash
         run: |
-          if [[ `git status --porcelain` ]]; then
+          if [[ $(git status --porcelain) ]]; then
             echo "Unexpected files changed in the repo, Often caused by forgetting to commit the updated translation files"
             git status --porcelain=v1
             exit 1
@@ -367,16 +378,16 @@ jobs:
         with:
           like: ${{ matrix.target.like }}
 
-      - name: Update Development Documentation
-        if: matrix.target.like == 'arch' && github.ref == 'refs/heads/master'
-        uses: peaceiris/actions-gh-pages@v4
+      - name: Upload development documentation
+        if: matrix.target.like == 'arch' && github.event_name == 'push' && github.ref == 'refs/heads/master'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          github_token: ${{ secrets.GITHUB_TOKEN }}
-          publish_dir: build/docs/dev/html
-          force_orphan: true
+          name: development-docs
+          path: build/docs/dev/html
+          if-no-files-found: error
 
       - name: Upload
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: package-${{ env.PACKAGE_PREFIX }}-${{ matrix.target.name }}
           path: ${{github.workspace}}/build/deskflow[-_]*.*
@@ -396,13 +407,14 @@ jobs:
           - name: freebsd
 
     steps:
-      # Fancy checkout gets all the tags
-      # it also makes sure we can use git --describe correctly
-      - name: Fancy Checkout
-        uses: sithlord48/fancy-checkout@v2
+      - name: Checkout with history
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
       - name: Build on FreeBSD
         if: ${{ matrix.distro.name == 'freebsd' }}
-        uses: vmactions/freebsd-vm@v1
+        uses: vmactions/freebsd-vm@ce0e1b31d546d0c27ad43c9ec18f10bca2487915 # v1
         with:
           usesh: true
 
@@ -421,7 +433,7 @@ jobs:
     runs-on: ${{matrix.flatpak.runs-on}}
     timeout-minutes: 60
     container:
-      image: ghcr.io/flathub-infra/flatpak-github-actions:kde-6.10
+      image: ghcr.io/flathub-infra/flatpak-github-actions:kde-6.10@sha256:f8bd34d995b16c9b3d328a0ba4796a74cd3c283d90d5df5195ce60ce8dcabe83
       options: --privileged
     strategy:
       fail-fast: false
@@ -433,7 +445,10 @@ jobs:
             arch: aarch64
     steps:
       - name: Check out repository
-        uses: sithlord48/fancy-checkout@v2
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
 
       - run: git config --global protocol.file.allow always
 
@@ -447,7 +462,7 @@ jobs:
         run: flatpak-builder-lint manifest deploy/linux/flatpak/org.deskflow.deskflow.yml
 
       - name: Build
-        uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+        uses: flatpak/flatpak-github-actions/flatpak-builder@79327416609af08178ad73b352877e51450790b3 # v6
         with:
           bundle: deskflow-${{env.DESKFLOW_PACKAGE_VERSION}}-linux-${{matrix.flatpak.arch}}.flatpak
           manifest-path: deploy/linux/flatpak/org.deskflow.deskflow.yml
@@ -459,36 +474,59 @@ jobs:
         run: flatpak-builder-lint --exceptions --user-exceptions deploy/linux/flatpak/ci-build-lint-exceptions.json repo repo
 
       - name: Upload
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: package-${{ env.PACKAGE_PREFIX }}-flatpak-${{matrix.flatpak.arch}}
           path: ${{github.workspace}}/deskflow[-_]*.flatpak
 
+  publish-docs:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    needs: main-build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: development-docs
+          path: site
+      - uses: peaceiris/actions-gh-pages@84c30a85c19949d7eee79c4ff27748b70285e453 # v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: site
+          force_orphan: true
+
   release:
+    permissions:
+      contents: write
     needs: ci-passed
-    if: (github.ref == 'refs/heads/master') || (contains(github.ref, '/tags/v'))
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-latest
 
     steps:
-      - name: Fancy Checkout
-        uses: sithlord48/fancy-checkout@v2
+      - name: Checkout with history
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
 
       - name: Get version
         uses: ./.github/actions/get-version
 
       - name: Download artifacts
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: package-*
 
       - name: Generate package checksums
         id: generate_notes
         shell: bash
         run: |
-          mv $GITHUB_WORKSPACE/package-*/deskflow-* .
-          rm -rf $GITHUB_WORKSPACE/package-*
-          echo "Build: ${{env.DESKFLOW_VERSION }}" > sums.txt
+          mv "$GITHUB_WORKSPACE"/package-*/deskflow-* .
+          echo "Build: $DESKFLOW_VERSION" > sums.txt
           sha256sum deskflow-* >> sums.txt
-          export changes=$(git log --abbrev=8 --abbrev-commit --pretty=format:" - %s(%h) by %an" continuous..HEAD)
-          echo -e "## Latest Changes:\n$changes" > changelog.txt
+          changes=$(git log --abbrev=8 --abbrev-commit --pretty=format:" - %s(%h) by %an" continuous..HEAD)
+          printf '## Latest Changes\n%s\n' "$changes" > changelog.txt
 
       - name: Update continuous tag
         if: (github.ref == 'refs/heads/master') && !(contains(github.ref, '/tags/v'))
@@ -498,7 +536,7 @@ jobs:
 
       - name: Deploy continuous
         if: (github.ref == 'refs/heads/master') && !(contains(github.ref, '/tags/v'))
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3
         with:
           token: "${{ secrets.GITHUB_TOKEN }}"
           tag_name: "continuous"
@@ -513,7 +551,7 @@ jobs:
 
       - name: Deploy release
         if: contains(github.ref, '/tags/v')
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@76df9a0d4636bcedaa4271df5a97749b18adabf5 # v3
         with:
           token: "${{ secrets.GITHUB_TOKEN }}"
           generate_release_notes: true

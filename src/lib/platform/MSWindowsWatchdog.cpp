@@ -12,7 +12,9 @@
 #include "base/LogOutputters.h"
 #include "base/TMethodJob.h"
 #include "common/Constants.h"
+#include "common/IpcSecurity.h"
 #include "common/LogLevel.h"
+#include "common/Settings.h"
 #include "deskflow/App.h"
 #include "mt/Thread.h"
 #include "platform/MSWindowsHandle.h"
@@ -272,6 +274,10 @@ void MSWindowsWatchdog::startProcess()
     m_process.reset();
   }
 
+  if (!deskflow::ipcSecurity::trustedServiceSettings(Settings::SystemSettingFile)) {
+    throw std::runtime_error("service settings are no longer protected");
+  }
+
   m_process = std::make_unique<deskflow::platform::MSWindowsProcess>(m_command, m_outputWritePipe, m_outputWritePipe);
 
   LOG_INFO("running command (%s): %ls", m_elevateProcess ? "elevated" : "not elevated", m_command.c_str());
@@ -320,7 +326,7 @@ void MSWindowsWatchdog::startProcess()
   }
 }
 
-void MSWindowsWatchdog::setProcessConfig(const std::string_view &command, bool elevate)
+void MSWindowsWatchdog::setProcessConfig(const std::wstring_view &command, bool elevate)
 {
   LOG_VERBOSE("locking process state mutex for watchdog config change");
   std::scoped_lock lock{m_processStateMutex};

@@ -8,6 +8,8 @@
 
 #include "../deskflow/MockEventQueue.h"
 #include "deskflow/AppUtil.h"
+#include "deskflow/ProtocolTypes.h"
+#include "deskflow/ProtocolUtil.h"
 #include "io/IStream.h"
 #include "server/ClientProxy1_0.h"
 #include "server/ClientProxy1_1.h"
@@ -15,6 +17,8 @@
 #include "server/ClientProxy1_7.h"
 #include "server/ClientProxy1_8.h"
 
+#include <algorithm>
+#include <cstring>
 #include <memory>
 #include <string>
 #include <vector>
@@ -62,9 +66,14 @@ public:
   {
   }
 
-  uint32_t read(void *, uint32_t) override
+  uint32_t read(void *data, uint32_t size) override
   {
-    return 0;
+    const auto count = std::min(size, getSize());
+    if (data) {
+      std::memcpy(data, m_buffer.constData(), count);
+    }
+    m_buffer.remove(0, count);
+    return count;
   }
 
   void flush() override
@@ -91,7 +100,7 @@ public:
 
   uint32_t getSize() const override
   {
-    return 0;
+    return static_cast<uint32_t>(m_buffer.size());
   }
 
 private:
@@ -220,6 +229,26 @@ void ClientProxyTests::keyUp()
   ProxyUnderTest test(minor);
   test.proxy->keyUp(kKey, kMask, kButton);
   QCOMPARE(test.stream->take(), expected);
+}
+
+void ClientProxyTests::stringBounds()
+{
+  CapturingStream stream;
+  std::string value = "unchanged";
+  const QByteArray truncated = QByteArray::fromHex("000000036162");
+  stream.write(truncated.constData(), truncated.size());
+  QVERIFY(!ProtocolUtil::readf(&stream, "%s", &value));
+  QCOMPARE(value, "unchanged");
+  QCOMPARE(stream.take(), "ab");
+
+  for (const auto length : {0u, PROTOCOL_MAX_STRING_LENGTH, PROTOCOL_MAX_STRING_LENGTH + 1}) {
+    const std::string payload(length, 'a');
+    ProtocolUtil::writef(&stream, "%s", &payload);
+    QCOMPARE(ProtocolUtil::readf(&stream, "%s", &value), length <= PROTOCOL_MAX_STRING_LENGTH);
+    if (length <= PROTOCOL_MAX_STRING_LENGTH) {
+      QCOMPARE(value, payload);
+    }
+  }
 }
 
 QTEST_MAIN(ClientProxyTests)

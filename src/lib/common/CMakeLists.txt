@@ -19,6 +19,8 @@ add_library(common STATIC
   Hotkey.h
   I18N.h
   I18N.cpp
+  IpcSecurity.cpp
+  IpcSecurity.h
   KeyModifierID.h
   KeyboardModifier.h
   KeySequence.h
@@ -36,6 +38,9 @@ add_library(common STATIC
 )
 
 target_link_libraries(common PUBLIC Qt6::Core)
+if(WIN32)
+  target_link_libraries(common PRIVATE advapi32 shell32 ole32 uuid)
+endif()
 
 target_include_directories(common
   PUBLIC

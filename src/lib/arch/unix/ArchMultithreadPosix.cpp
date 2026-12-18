@@ -11,9 +11,11 @@
 #include "arch/ArchException.h"
 
 #include <cerrno>
+#include <fcntl.h>
 #include <signal.h>
 #include <sys/time.h>
 #include <time.h>
+#include <unistd.h>
 
 #define SIGWAKEUP SIGUSR1
 
@@ -45,7 +47,15 @@ public:
   bool m_cancelling = false;
   bool m_exited = false;
   void *m_result = nullptr;
-  void *m_networkData = nullptr;
+  int m_unblockPipe[2] = {-1, -1};
+
+  ~ArchThreadImpl()
+  {
+    if (m_unblockPipe[0] != -1) {
+      close(m_unblockPipe[0]);
+      close(m_unblockPipe[1]);
+    }
+  }
 };
 
 //
@@ -101,20 +111,43 @@ ArchMultithreadPosix::ArchMultithreadPosix()
 ArchMultithreadPosix::~ArchMultithreadPosix()
 {
   assert(s_instance != nullptr);
+  if (m_signalThreadStarted) {
+    m_stopping = true;
+    pthread_kill(m_signalThread, SIGUSR2);
+    pthread_join(m_signalThread, nullptr);
+    pthread_sigmask(SIG_SETMASK, &m_oldSignalMask, nullptr);
+  }
+
+  // The registry owns the initial reference for main and foreign threads.
+  std::scoped_lock lock{m_threadMutex};
+  for (auto *thread : m_threadList) {
+    if (!thread->m_func) {
+      delete thread;
+    }
+  }
   s_instance = nullptr;
 }
 
-void ArchMultithreadPosix::setNetworkDataForCurrentThread(void *data)
+const int *ArchMultithreadPosix::getUnblockPipeForThread(ArchThread thread)
 {
+  // The poller and the waking thread can be the first to request this pipe.
   std::scoped_lock lock{m_threadMutex};
-  ArchThreadImpl *thread = find(pthread_self());
-  thread->m_networkData = data;
-}
-
-void *ArchMultithreadPosix::getNetworkDataForThread(ArchThread thread)
-{
-  std::scoped_lock lock{m_threadMutex};
-  return thread->m_networkData;
+  auto *fds = thread->m_unblockPipe;
+  if (fds[0] == -1) {
+    if (pipe(fds) == -1) {
+      return nullptr;
+    }
+    for (int fd : thread->m_unblockPipe) {
+      const int flags = fcntl(fd, F_GETFL);
+      if (flags == -1 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) == -1 || fcntl(fd, F_SETFD, FD_CLOEXEC) == -1) {
+        close(fds[0]);
+        close(fds[1]);
+        fds[0] = fds[1] = -1;
+        return nullptr;
+      }
+    }
+  }
+  return fds;
 }
 
 ArchMultithreadPosix *ArchMultithreadPosix::getInstance()
@@ -279,13 +312,11 @@ ArchThread ArchMultithreadPosix::newThread(ThreadFunc func, void *data)
   // new thread and they can safely use the only thread
   // they have access to, the main thread, so they really
   // can't tell the difference.
+  std::scoped_lock lock{m_threadMutex};
   if (!m_newThreadCalled) {
     m_newThreadCalled = true;
     startSignalHandler();
   }
-
-  // note that the child thread will wait until we release this mutex
-  std::scoped_lock lock{m_threadMutex};
 
   // create thread impl for new thread
   auto *thread = new ArchThreadImpl;
@@ -329,6 +360,13 @@ void ArchMultithreadPosix::closeThread(ArchThread thread)
 {
   assert(thread != nullptr);
 
+  std::scoped_lock lock{m_threadMutex};
+  releaseThread(thread);
+}
+
+void ArchMultithreadPosix::releaseThread(ArchThread thread)
+{
+  // The caller holds m_threadMutex until both removal and cleanup finish.
   // decrement ref count and clean up thread if no more references
   if (--thread->m_refCount == 0) {
     // detach from thread (unless it's the main thread)
@@ -337,11 +375,8 @@ void ArchMultithreadPosix::closeThread(ArchThread thread)
     }
 
     // remove thread from list
-    {
-      std::scoped_lock lock{m_threadMutex};
-      assert(findNoRef(thread->m_thread) == thread);
-      erase(thread);
-    }
+    assert(findNoRef(thread->m_thread) == thread);
+    erase(thread);
 
     // done with thread
     delete thread;
@@ -350,6 +385,7 @@ void ArchMultithreadPosix::closeThread(ArchThread thread)
 
 ArchThread ArchMultithreadPosix::copyThread(ArchThread thread)
 {
+  std::scoped_lock lock{m_threadMutex};
   refThread(thread);
   return thread;
 }
@@ -479,13 +515,14 @@ void ArchMultithreadPosix::raiseSignal(ThreadSignal signal)
 {
   using enum ThreadSignal;
 
-  std::scoped_lock lock{m_threadMutex};
+  std::unique_lock lock{m_threadMutex};
   const auto index = static_cast<int>(signal);
   if (m_signalFunc[index] != nullptr) {
     m_signalFunc[index](signal, m_signalUserData[index]);
     pthread_kill(m_mainThread->m_thread, SIGWAKEUP);
   } else if (signal == Interrupt || signal == Terminate) {
-    ARCH->cancelThread(m_mainThread);
+    lock.unlock();
+    cancelThread(m_mainThread);
   }
 }
 
@@ -494,9 +531,8 @@ void ArchMultithreadPosix::startSignalHandler()
   // set signal mask.  the main thread blocks these signals and
   // the signal handler thread will listen for them.
   sigset_t sigset;
-  sigset_t oldsigset;
   setSignalSet(&sigset);
-  pthread_sigmask(SIG_BLOCK, &sigset, &oldsigset);
+  pthread_sigmask(SIG_BLOCK, &sigset, &m_oldSignalMask);
 
   // fire up the INT and TERM signal handler thread.  we could
   // instead arrange to catch and handle these signals but
@@ -511,7 +547,9 @@ void ArchMultithreadPosix::startSignalHandler()
   if (status != 0) {
     // can't create thread to wait for signal so don't block
     // the signals.
-    pthread_sigmask(SIG_UNBLOCK, &oldsigset, nullptr);
+    pthread_sigmask(SIG_SETMASK, &m_oldSignalMask, nullptr);
+  } else {
+    m_signalThreadStarted = true;
   }
 }
 
@@ -640,23 +678,17 @@ void ArchMultithreadPosix::doThreadFunc(ArchThread thread)
     result = nullptr;
   } catch (...) {
     // note -- don't catch (...) to avoid masking bugs
-    {
-      std::scoped_lock lock{m_threadMutex};
-      thread->m_exited = true;
-    }
-    closeThread(thread);
+    std::scoped_lock lock{m_threadMutex};
+    thread->m_exited = true;
+    releaseThread(thread);
     throw;
   }
 
-  // thread has exited
-  {
-    std::scoped_lock lock{m_threadMutex};
-    thread->m_result = result;
-    thread->m_exited = true;
-  }
-
-  // done with thread
-  closeThread(thread);
+  // A waiter must not observe exit before the worker drops its reference.
+  std::scoped_lock lock{m_threadMutex};
+  thread->m_result = result;
+  thread->m_exited = true;
+  releaseThread(thread);
 }
 
 void ArchMultithreadPosix::threadCancel(int)
@@ -666,9 +698,6 @@ void ArchMultithreadPosix::threadCancel(int)
 
 void *ArchMultithreadPosix::threadSignalHandler(void *)
 {
-  // detach
-  pthread_detach(pthread_self());
-
   // add signal to mask
   sigset_t sigset;
   setSignalSet(&sigset);
@@ -683,11 +712,14 @@ void *ArchMultithreadPosix::threadSignalHandler(void *)
   // reason, we don't have to block SIGABRT.
   sigaddset(&sigset, SIGABRT);
 
-  // we exit the loop via thread cancellation in sigwait()
+  // Destruction wakes sigwait with SIGUSR2 and joins this thread.
   for (;;) {
     // wait
     int signal = 0;
     sigwait(&sigset, &signal);
+    if (s_instance->m_stopping) {
+      return nullptr;
+    }
 
     // if we get here then the signal was raised
     switch (signal) {

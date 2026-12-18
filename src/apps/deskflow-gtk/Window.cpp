@@ -326,6 +326,7 @@ void Window::bindCore()
   connect(&m_core, &CoreProcess::peerFingerprint, this, &Window::pair);
   connect(&m_core, &CoreProcess::unrecognisedClient, this, &Window::unknownClient);
   connect(&m_core, &CoreProcess::processStateChanged, this, [this](ProcessState state) {
+    m_retry.clear();
     if (state == ProcessState::Stopped) {
       if (m_quitting) {
         gtk_window_destroy(GTK_WINDOW(m_window));
@@ -351,6 +352,7 @@ void Window::bindCore()
   });
   connect(&m_core, &CoreProcess::connectionStateChanged, this, [this](ConnectionState state) {
     m_notice.clear();
+    m_retry.clear();
     if (state != ConnectionState::Connected)
       m_tls.clear();
     update();
@@ -364,7 +366,12 @@ void Window::bindCore()
     update();
   });
   connect(&m_core, &CoreProcess::retryIn, this, [this](int seconds) {
-    m_notice = QString("Retrying in %1 seconds").arg(seconds);
+    m_retry = seconds == 1 ? QStringLiteral("Retrying in 1 second.") : QString("Retrying in %1 seconds.").arg(seconds);
+#ifdef Q_OS_LINUX
+    if (!server())
+      m_retry += QString(" Check both firewalls for TCP port %1 (outbound here, inbound on the server).")
+                     .arg(Settings::value(Settings::Core::Port).toInt());
+#endif
     update();
   });
   connect(&m_core, &CoreProcess::connectionRefused, this, [this](core::ConnectionRefusal reason) {
@@ -491,13 +498,18 @@ void Window::update()
       detail = "Waiting to reconnect";
       break;
     }
-    if (m_core.processState() == ProcessState::Stopping) {
+    if (m_core.processState() == ProcessState::RetryPending) {
+      title = "Restarting Deskflow core…";
+      detail = "The sharing process stopped. Open View Log for details.";
+    } else if (m_core.processState() == ProcessState::Stopping) {
       title = "Stopping…";
       detail.clear();
     }
   }
   if (!m_notice.isEmpty())
     detail = m_notice;
+  else if (!m_retry.isEmpty())
+    detail = m_retry;
   gtk_image_set_from_icon_name(GTK_IMAGE(m_icon), icon);
   gtk_label_set_text(GTK_LABEL(m_status), title.toUtf8());
   gtk_label_set_text(GTK_LABEL(m_detail), detail.toUtf8());

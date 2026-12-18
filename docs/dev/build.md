@@ -71,6 +71,8 @@ On Linux, `LinuxNetworkTests` exercises the kernel restrictions and broker on IP
 sh src/unittests/net/isolated-lan.sh build/gtk/src/unittests/net/SecureSocketTests
 ```
 
+To exercise the exported firewall examples, run `sh src/unittests/net/isolated-firewall.sh`. It uses Bubblewrap, util-linux, iproute2, nftables and Python 3 to create two private network namespaces and a virtual Ethernet pair. It checks each end separately and leaves the host firewall unchanged.
+
 The GTK tests simulate approval and cancellation. To exercise the actual policy writer and its authorization requests without touching the host, use the following optional test on Linux. It runs with a mock Polkit authority, private bus, virtual interface and temporary `/etc`. It requires Bubblewrap, iproute2, D-Bus tools, `gdbus`, `getfacl`, Python with dbus-python and PyGObject, and a kernel supporting dummy interfaces in user namespaces.
 
 ```sh

@@ -1,0 +1,18 @@
+# SPDX-FileCopyrightText: (C) 2026 Deskflow Developers
+# SPDX-License-Identifier: GPL-2.0-only WITH LicenseRef-OpenSSL-Exception
+# Deskflow reserves this TCP port across the host. Review before loading.
+destroy table inet deskflow_24800
+table inet deskflow_24800 {
+    chain input {
+        type filter hook input priority -10; policy accept;
+        iifname "enp2s0" ip saddr { 192.168.50.2 } ip daddr 192.168.50.3 tcp sport 24800 tcp dport != 24800 ct direction reply ct state established return
+        tcp dport 24800 drop
+        tcp sport 24800 drop
+    }
+    chain output {
+        type filter hook output priority -10; policy accept;
+        oifname "enp2s0" ip saddr 192.168.50.3 ip daddr { 192.168.50.2 } tcp dport 24800 tcp sport != 24800 ct direction original ct state { new, established } return
+        tcp dport 24800 drop
+        tcp sport 24800 drop
+    }
+}

@@ -5,6 +5,7 @@
 
 #include "common/LogLevel.h"
 #ifdef Q_OS_LINUX
+#include "NetworkSetup.h"
 #include "common/LinuxNetwork.h"
 #endif
 #include "gui/TlsUtility.h"
@@ -72,6 +73,8 @@ void Window::preferences()
     const auto &peers = server() ? policy->incoming : policy->outgoing;
     row(network, nullptr, server() ? "Approved clients" : "Approved servers",
         peers.isEmpty() ? QString("None") : peers.join(", "));
+    if (!peers.isEmpty())
+      addFirewallRow(network, *policy, server());
   }
 #else
   spin(network, "Port", Core::Port, 1, 65535);

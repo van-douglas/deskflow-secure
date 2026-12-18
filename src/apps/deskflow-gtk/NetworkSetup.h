@@ -9,6 +9,8 @@ namespace deskflow::gtk {
 
 using InstallReply = std::function<void(lan::setup::Result)>;
 void requestInstall(const lan::Policy &policy, const QByteArray &revision, InstallReply reply);
+QByteArray firewallRules(const lan::Policy &policy);
+void addFirewallRow(GtkWidget *section, const lan::Policy &policy, bool server);
 
 struct SetupBackend
 {

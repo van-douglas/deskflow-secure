@@ -115,6 +115,32 @@ private Q_SLOTS:
   }
 
 #ifdef Q_OS_LINUX
+  void firewallExport()
+  {
+    using deskflow::lan::Policy;
+    const auto server = Policy::parse("enp3s0 192.168.50.2 24800\naccept 192.168.50.3\n");
+    const auto client = Policy::parse("enp2s0 192.168.50.3 24800\nconnect 192.168.50.2\n");
+    QVERIFY(server && client);
+    QFile serverExample(QFINDTESTDATA("../../../../deploy/linux/deskflow.nft.example"));
+    QFile clientExample(QFINDTESTDATA("../../../../deploy/linux/deskflow-client.nft.example"));
+    QVERIFY(serverExample.open(QIODevice::ReadOnly));
+    QVERIFY(clientExample.open(QIODevice::ReadOnly));
+    QCOMPARE(firewallRules(*server), serverExample.readAll());
+    QCOMPARE(firewallRules(*client), clientExample.readAll());
+
+    auto mixed = Policy::parse("wlan0 fd00::2 34567\nconnect fd00::3\nconnect fd00::4\naccept fd00::5\n");
+    QVERIFY(mixed);
+    const auto rules = firewallRules(*mixed);
+    QVERIFY(rules.contains("ip6 saddr fd00::2 ip6 daddr { fd00::3, fd00::4 } tcp dport 34567"));
+    QVERIFY(rules.contains("ip6 saddr { fd00::5 } ip6 daddr fd00::2 tcp dport 34567"));
+    QCOMPARE(rules.count("ct direction reply ct state established"), 2);
+    mixed->device = "wlan*";
+    QVERIFY(firewallRules(*mixed).isEmpty());
+    mixed->device = "wlan0";
+    mixed->outgoing[0] = "fd00::3\naccept fd00::6";
+    QVERIFY(firewallRules(*mixed).isEmpty());
+  }
+
   void setup_data()
   {
     QTest::addColumn<bool>("server");
@@ -200,9 +226,52 @@ private Q_SLOTS:
     QVERIFY(find(root, GTK_TYPE_LABEL, proposed->serialize().constData()));
     QVERIFY(clickButton(root, "Authorize…"));
     reply(setup::Result::Saved);
+    QVERIFY(find(root, GTK_TYPE_LABEL, "Deskflow policy saved"));
+    auto *firewall = find(root, ADW_TYPE_ACTION_ROW, "Firewall not checked");
+    QVERIFY(firewall && gtk_widget_is_visible(firewall));
+    QVERIFY(find(firewall, GTK_TYPE_BUTTON, "Export firewall rules"));
+    QCOMPARE(
+        QString::fromUtf8(adw_action_row_get_subtitle(ADW_ACTION_ROW(firewall))),
+        server ? QStringLiteral("Check inbound TCP from 192.168.5.3, 192.168.5.4 to 192.168.5.2 on port 24800.")
+               : QStringLiteral("Check outbound TCP from fd00::2 to fd00::3 on port 34567.")
+    );
     QVERIFY(clickButton(root, "Quit Deskflow"));
     QVERIFY(waitUntil([&] { return committed.has_value(); }));
     QVERIFY(committed == proposed);
+  }
+
+  void retryGuidance()
+  {
+    if (!m_app)
+      QSKIP("No GTK display");
+    Settings::setValue(Settings::Core::CoreMode, Settings::Client);
+    Settings::setValue(Settings::Client::RemoteHost, "10.0.0.10");
+    Settings::setValue(Settings::Core::Port, 34567);
+    QFile retry(m_temp.filePath("client-retry"));
+    QFile refused(m_temp.filePath("unknown-client"));
+    const auto cleanup = qScopeGuard([&] {
+      retry.remove();
+      refused.remove();
+      Settings::setValue(Settings::Core::Port, {});
+    });
+    QVERIFY(retry.open(QIODevice::WriteOnly | QIODevice::NewOnly));
+    retry.close();
+    Window window(GTK_APPLICATION(m_app));
+    auto *root = GTK_WIDGET(gtk_application_get_active_window(GTK_APPLICATION(m_app)));
+    const auto *hint =
+        "Retrying in 1 second. Check both firewalls for TCP port 34567 (outbound here, inbound on the server).";
+    QVERIFY(clickButton(root, "Connect"));
+    QVERIFY(waitUntil([&] { return find(root, GTK_TYPE_LABEL, hint); }));
+    QVERIFY(clickButton(root, "Stop"));
+    QVERIFY(waitUntil([&] { return find(root, GTK_TYPE_BUTTON, "Connect"); }));
+    QVERIFY(!find(root, GTK_TYPE_LABEL, hint));
+    QVERIFY(refused.open(QIODevice::WriteOnly | QIODevice::NewOnly));
+    refused.close();
+    QVERIFY(clickButton(root, "Connect"));
+    QVERIFY(waitUntil([&] { return find(root, GTK_TYPE_LABEL, "Add this computer to the server’s screen layout."); }));
+    QVERIFY(!find(root, GTK_TYPE_LABEL, hint));
+    window.quit();
+    QVERIFY(waitUntil([&] { return !gtk_application_get_windows(GTK_APPLICATION(m_app)); }));
   }
 
   void replaceAndCancel()

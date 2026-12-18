@@ -60,6 +60,12 @@ public:
   virtual ISocketMultiplexerJob *newJob();
 
 protected:
+  // Subclasses with a handshake must install their own first poll job.
+  struct DeferPolling
+  {
+  };
+  TCPSocket(IEventQueue *events, SocketMultiplexer *socketMultiplexer, ArchSocket socket, DeferPolling);
+
   enum class JobResult
   {
     Break = -1, //!< Break the Job chain

@@ -17,6 +17,13 @@ int main(int argc, char **argv)
   QObject::connect(&server, &deskflow::core::ipc::IpcServer::stopProcessRequested, &app, &QCoreApplication::quit);
   server.listen();
   const bool sharing = app.arguments().value(1) == "server";
+  if (!sharing && QFile::exists(QDir::temp().filePath("client-retry"))) {
+    server.broadcastCommand("connectionState", "Connecting");
+    if (QFile::exists(QDir::temp().filePath("unknown-client")))
+      server.broadcastCommand("connectionRefused", "UnknownClient");
+    server.broadcastCommand("retryIn", "1");
+    return app.exec();
+  }
   QFile peer(QDir::temp().filePath("pairing-request"));
   if (peer.open(QIODevice::ReadOnly)) {
     const auto request = peer.readAll();

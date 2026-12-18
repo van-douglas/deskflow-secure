@@ -10,6 +10,7 @@
 #include "net/TCPSocket.h"
 
 #include <QString>
+#include <atomic>
 #include <memory>
 #include <mutex>
 
@@ -45,6 +46,7 @@ public:
 
   // IDataSocket overrides
   void connect(const NetworkAddress &) override;
+  void write(const void *buffer, uint32_t n) override;
 
   ISocketMultiplexerJob *newJob() override;
   bool isFatal() const override
@@ -58,8 +60,6 @@ public:
   bool isSecureReady() const;
   void secureConnect();
   void secureAccept();
-  int secureRead(void *buffer, int size, int &read);
-  int secureWrite(const void *buffer, int size, int &wrote);
   JobResult doRead() override;
   JobResult doWrite() override;
   void initSsl(bool server);
@@ -73,6 +73,8 @@ private:
   void freeSSL();
   int secureAccept(int s);
   int secureConnect(int s);
+  int secureRead(void *buffer, int size, int &read);
+  int secureWrite(const void *buffer, int size, int &wrote);
   bool showCertificate() const;
   void checkResult(int n, int &retry);
   void disconnect();
@@ -93,8 +95,8 @@ private:
   std::unique_ptr<Ssl> m_ssl;
   QString m_endpoint;
   deskflow::PeerPermissions m_permissions;
-  bool m_secureReady = false;
-  bool m_fatal = false;
+  std::atomic_bool m_secureReady{false};
+  std::atomic_bool m_fatal{false};
 
   bool m_writeRetry = false;
   int m_writeRetrySize = 0;

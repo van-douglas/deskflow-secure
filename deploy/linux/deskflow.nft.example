@@ -1,34 +1,18 @@
 # SPDX-FileCopyrightText: (C) 2026 Deskflow Developers
 # SPDX-License-Identifier: GPL-2.0-only WITH LicenseRef-OpenSSL-Exception
-#
-# Example for one IPv4 server. Review the network policy guide before use.
-# This table reserves the entire TCP service port on the host.
-define lan_dev = "enp3s0"
-define local_ip = 192.168.50.2
-define service = 24800
-
-table inet deskflow {
-    set clients {
-        type ipv4_addr
-        elements = { 192.168.50.3 }
-    }
-    set servers {
-        type ipv4_addr
-    }
-
-    chain deskflow_input {
+# Deskflow reserves this TCP port across the host. Review before loading.
+destroy table inet deskflow_24800
+table inet deskflow_24800 {
+    chain input {
         type filter hook input priority -10; policy accept;
-        iifname $lan_dev ip daddr $local_ip ip saddr @clients tcp dport $service accept
-        iifname $lan_dev ip daddr $local_ip ip saddr @servers tcp sport $service ct state established accept
-        tcp dport $service drop
-        tcp sport $service drop
+        iifname "enp3s0" ip saddr { 192.168.50.3 } ip daddr 192.168.50.2 tcp dport 24800 tcp sport != 24800 ct direction original ct state { new, established } return
+        tcp dport 24800 drop
+        tcp sport 24800 drop
     }
-
-    chain deskflow_output {
+    chain output {
         type filter hook output priority -10; policy accept;
-        oifname $lan_dev ip saddr $local_ip ip daddr @servers tcp dport $service accept
-        oifname $lan_dev ip saddr $local_ip ip daddr @clients tcp sport $service ct state established accept
-        tcp dport $service drop
-        tcp sport $service drop
+        oifname "enp3s0" ip saddr 192.168.50.2 ip daddr { 192.168.50.3 } tcp sport 24800 tcp dport != 24800 ct direction reply ct state established return
+        tcp dport 24800 drop
+        tcp sport 24800 drop
     }
 }

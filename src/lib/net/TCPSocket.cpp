@@ -44,6 +44,12 @@ TCPSocket::TCPSocket(IEventQueue *events, SocketMultiplexer *socketMultiplexer, 
 }
 
 TCPSocket::TCPSocket(IEventQueue *events, SocketMultiplexer *socketMultiplexer, ArchSocket socket)
+    : TCPSocket(events, socketMultiplexer, socket, DeferPolling{})
+{
+  refreshJob();
+}
+
+TCPSocket::TCPSocket(IEventQueue *events, SocketMultiplexer *socketMultiplexer, ArchSocket socket, DeferPolling)
     : IDataSocket(events),
       m_socket(socket),
       m_events(events),
@@ -57,7 +63,6 @@ TCPSocket::TCPSocket(IEventQueue *events, SocketMultiplexer *socketMultiplexer, 
   // socket starts in connected state
   init();
   onConnected();
-  refreshJob();
 }
 
 TCPSocket::~TCPSocket()

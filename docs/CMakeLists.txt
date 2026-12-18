@@ -30,7 +30,11 @@ install(
 )
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-  install(FILES ${CMAKE_SOURCE_DIR}/deploy/linux/deskflow.nft.example DESTINATION ${CMAKE_INSTALL_DOCDIR})
+  install(FILES
+    ${CMAKE_SOURCE_DIR}/deploy/linux/deskflow.nft.example
+    ${CMAKE_SOURCE_DIR}/deploy/linux/deskflow-client.nft.example
+    DESTINATION ${CMAKE_INSTALL_DOCDIR}
+  )
 endif()
 
 # Make sure that help docs are moved.

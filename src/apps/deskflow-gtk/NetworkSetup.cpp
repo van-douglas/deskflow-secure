@@ -149,17 +149,19 @@ public:
       });
     }
     m_info = label(
-        review, "Your system will ask for administrator approval. The firewall will stay unchanged.", "dim-label"
+        review, "Administrator approval saves Deskflow’s policy. Deskflow does not check or change your firewall.",
+        "dim-label"
     );
     m_error = label(review, {}, "error");
     m_manual = label(review, {}, "monospace");
     gtk_label_set_selectable(GTK_LABEL(m_manual), true);
 
     auto *done = page(
-        "object-select-symbolic", "Network access saved",
+        "object-select-symbolic", "Deskflow policy saved",
         "Quit Deskflow, then reopen it from your applications menu to load the new policy."
     );
-    m_result = row(group(done), "network-wired-symbolic", {});
+    m_details = group(done);
+    m_result = row(m_details, "network-wired-symbolic", {});
     adw_action_row_set_subtitle_selectable(ADW_ACTION_ROW(m_result), true);
     m_guidance = label(done, {});
     label(done, "Verify the pairing codes on both computers before granting permissions.", "dim-label");
@@ -406,6 +408,7 @@ private:
                    : "Start sharing on the server, then choose Connect here. Deskflow will fill in the server address."
       );
       setSubtitle(m_result, server() ? proposal.address : proposal.outgoing.join(", "));
+      addFirewallRow(m_details, proposal, server());
       adw_preferences_row_set_title(
           ADW_PREFERENCES_ROW(m_result), server() ? "Server address for your client" : "Approved server address"
       );
@@ -457,7 +460,8 @@ private:
   GtkWidget *m_next = gtk_button_new_with_label("Continue");
   GtkCheckButton *m_server;
   GtkWidget *m_device, *m_local, *m_missing, *m_port, *m_hint, *m_peers, *m_validation, *m_share;
-  GtkWidget *m_summary, *m_access, *m_replace = nullptr, *m_info, *m_error, *m_manual, *m_guidance, *m_result;
+  GtkWidget *m_summary, *m_access, *m_replace = nullptr, *m_info, *m_error, *m_manual;
+  GtkWidget *m_details, *m_guidance, *m_result;
 };
 
 } // namespace

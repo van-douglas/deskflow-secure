@@ -106,7 +106,7 @@ bool configureTls(SSL_CTX *context)
       !SSL_CTX_set_max_proto_version(context, TLS1_3_VERSION) || !SSL_CTX_set1_groups_list(context, "X25519MLKEM768") ||
       !SSL_CTX_set1_sigalgs_list(context, "ed25519") ||
       !SSL_CTX_set_ciphersuites(context, "TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256") ||
-      !SSL_CTX_set_num_tickets(context, 0)) {
+      !SSL_CTX_set_num_tickets(context, 0) || !SSL_CTX_set_max_early_data(context, 0)) {
     return false;
   }
   SSL_CTX_set_session_cache_mode(context, SSL_SESS_CACHE_OFF);

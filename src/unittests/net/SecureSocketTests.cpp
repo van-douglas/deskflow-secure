@@ -21,14 +21,22 @@
 
 void SecureSocketTests::loopback_data()
 {
-  QTest::addColumn<bool>("trusted");
-  QTest::newRow("paired") << true;
-  QTest::newRow("revoked-client") << false;
+  QTest::addColumn<bool>("trustClient");
+  QTest::addColumn<bool>("trustServer");
+  QTest::addColumn<bool>("wrongEndpoint");
+  QTest::newRow("paired") << true << true << false;
+  QTest::newRow("revoked-client") << false << true << false;
+  QTest::newRow("revoked-server") << true << false << false;
+  QTest::newRow("wrong-server-endpoint") << true << true << true;
+  QTest::newRow("unpaired") << false << false << false;
 }
 
 void SecureSocketTests::loopback()
 {
-  QFETCH(bool, trusted);
+  QFETCH(bool, trustClient);
+  QFETCH(bool, trustServer);
+  QFETCH(bool, wrongEndpoint);
+  const bool serverMatches = trustServer && !wrongEndpoint;
   QTemporaryDir dir;
   QVERIFY(dir.isValid());
   qputenv("XDG_CONFIG_HOME", dir.path().toUtf8());
@@ -63,12 +71,15 @@ void SecureSocketTests::loopback()
     deskflow::PeerTrust db;
     if (path == clientPath) {
       QVERIFY(db.pair(pin, {"laptop", true, false}));
-      if (!trusted) {
+      if (!trustClient) {
         QVERIFY(db.revoke(pin));
       }
       QVERIFY(db.save(Settings::tlsTrustedClientsDb() + ".paired.json"));
     } else {
-      QVERIFY(db.pair(pin, {endpoint.toStdString(), false, true}));
+      const auto pinned = wrongEndpoint ? QStringLiteral("[192.168.5.8]:24800") : endpoint;
+      QVERIFY(db.pair(pin, {pinned.toStdString(), false, true}));
+      if (!trustServer)
+        QVERIFY(db.revoke(pin));
       QVERIFY(db.save(Settings::tlsTrustedServersDb() + ".paired.json"));
     }
   }
@@ -84,8 +95,16 @@ void SecureSocketTests::loopback()
   bool accepted = false;
   bool rejected = false;
   bool connected = false;
+  bool clientRejected = false;
+  bool earlyWriteRejected = false;
   QByteArray received;
+  QByteArray response;
   auto quit = [&] { events.addEvent(Event(EventTypes::Quit)); };
+  auto finished = [&] {
+    if ((accepted || rejected) && (connected || clientRejected) &&
+        (rejected || clientRejected || (received.size() >= 5 && response.size() >= 5)))
+      quit();
+  };
   auto *timeout = events.newOneShotTimer(5.0, nullptr);
   events.addHandler(EventTypes::Timer, timeout, [&](const Event &) { quit(); });
   events.addHandler(EventTypes::ListenSocketConnecting, listener.getEventTarget(), [&](const Event &) {
@@ -97,41 +116,63 @@ void SecureSocketTests::loopback()
     auto *target = incoming->getEventTarget();
     events.addHandler(EventTypes::ClientListenerDisconnectedOnAccept, target, [&](const Event &) {
       rejected = true;
-      quit();
+      finished();
     });
-    events.addHandler(EventTypes::ClientListenerAccepted, target, [&](const Event &) { accepted = true; });
+    events.addHandler(EventTypes::ClientListenerAccepted, target, [&](const Event &) {
+      accepted = true;
+      incoming->write("world", 5);
+      finished();
+    });
     events.addHandler(EventTypes::StreamInputReady, target, [&](const Event &) {
       char bytes[16];
       const auto count = incoming->read(bytes, sizeof(bytes));
       received.append(bytes, count);
-      if (received.size() >= 5) {
-        quit();
-      }
+      finished();
     });
+  });
+  events.addHandler(EventTypes::StreamOutputError, client.getEventTarget(), [&](const Event &) {
+    earlyWriteRejected = true;
+  });
+  events.addHandler(EventTypes::SocketDisconnected, client.getEventTarget(), [&](const Event &) {
+    clientRejected = true;
+    finished();
+  });
+  events.addHandler(EventTypes::StreamInputReady, client.getEventTarget(), [&](const Event &) {
+    char bytes[16];
+    response.append(bytes, client.read(bytes, sizeof(bytes)));
+    finished();
   });
   events.addHandler(EventTypes::DataSocketSecureConnected, client.getEventTarget(), [&](const Event &) {
     connected = true;
-    if (trusted) {
-      client.write("hello", 5);
-    }
+    client.write("hello", 5);
+    finished();
   });
   probe.close();
   listener.bind(address);
   client.connect(address);
+  // Even a successful later handshake must not release a pre-verification write.
+  client.write("early", 5);
   events.loop();
   events.deleteTimer(timeout);
   QVERIFY(incoming);
-  QCOMPARE(accepted, trusted);
-  QCOMPARE(rejected, !trusted);
-  if (trusted) {
-    QVERIFY(connected);
+  QVERIFY(earlyWriteRejected);
+  QCOMPARE(accepted, trustClient);
+  QCOMPARE(rejected, !trustClient);
+  QCOMPARE(connected, serverMatches);
+  QCOMPARE(clientRejected, !serverMatches);
+  if (trustClient && serverMatches) {
     QCOMPARE(received, "hello");
+    QCOMPARE(response, "world");
     QCOMPARE(incoming->peerPermissions().identity, "laptop");
     QVERIFY(incoming->peerPermissions().keyboard && !incoming->peerPermissions().clipboard);
     QVERIFY(!client.peerPermissions().keyboard && client.peerPermissions().clipboard);
   } else {
-    QVERIFY(incoming->peerPermissions().identity.empty());
+    if (!trustClient)
+      QVERIFY(incoming->peerPermissions().identity.empty());
+    if (!serverMatches)
+      QVERIFY(client.peerPermissions().identity.empty());
     QVERIFY(received.isEmpty());
+    QVERIFY(response.isEmpty());
   }
 }
 

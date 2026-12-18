@@ -48,7 +48,7 @@ SecureSocket::SecureSocket(
 }
 
 SecureSocket::SecureSocket(IEventQueue *events, SocketMultiplexer *socketMultiplexer, ArchSocket socket)
-    : TCPSocket(events, socketMultiplexer, socket)
+    : TCPSocket(events, socketMultiplexer, socket, DeferPolling{})
 {
   // do nothing
 }
@@ -74,21 +74,22 @@ void SecureSocket::connect(const NetworkAddress &addr)
   TCPSocket::connect(addr);
 }
 
+void SecureSocket::write(const void *buffer, uint32_t n)
+{
+  // Never queue application bytes for a peer whose identity is still unknown.
+  if (!isSecureReady()) {
+    sendEvent(EventTypes::StreamOutputError);
+    return;
+  }
+  TCPSocket::write(buffer, n);
+}
+
 ISocketMultiplexerJob *SecureSocket::newJob()
 {
-  // after TCP connection is established, SecureSocket will pick up
-  // connected event and do secureConnect. However, we must ensure
-  // that the multiplexer has a job to actually detect that connection.
-  if (isConnected() && !m_secureReady) {
-    if (m_ssl && m_ssl->m_ssl) {
-      // we are in the middle of a secure handshake
-      return new TSocketMultiplexerMethodJob<SecureSocket>(
-          this, &SecureSocket::serviceConnect, getSocket(), isReadable(), isWritable()
-      );
-    }
+  // Until the pin check succeeds, only startHandshake and its continuations
+  // may poll a connected socket. TCP connection establishment still needs a job.
+  if (isConnected() && !isSecureReady())
     return nullptr;
-  }
-
   return TCPSocket::newJob();
 }
 
@@ -107,7 +108,7 @@ void SecureSocket::startHandshake(bool server)
   ISocketMultiplexerJob *job;
   {
     Lock lock(&getMutex());
-    if (!getSocket() || !isConnected()) {
+    if (!getSocket() || !isConnected() || isSecureReady() || isFatal()) {
       LOG_DEBUG("disregarding stale connect event");
       return;
     }
@@ -235,55 +236,30 @@ int SecureSocket::secureRead(void *buffer, int size, int &read)
 {
   std::scoped_lock ssl_lock{ssl_mutex_};
 
-  if (m_ssl->m_ssl != nullptr) {
-    LOG_VERBOSE("reading secure socket");
-    read = SSL_read(m_ssl->m_ssl, buffer, size);
-
-    int retry = 0;
-
-    // Check result will cleanup the connection in the case of a fatal
-    checkResult(read, retry);
-
-    if (retry) {
-      return 0;
-    }
-
-    if (isFatal()) {
-      return -1;
-    }
-  }
-  // According to SSL spec, the number of bytes read must not be negative and
-  // not have an error code from SSL_get_error(). If this happens, it is
-  // itself an error. Let the parent handle the case
-  return read;
+  if (!isSecureReady() || !m_ssl || !m_ssl->m_ssl)
+    return -1;
+  LOG_VERBOSE("reading secure socket");
+  read = SSL_read(m_ssl->m_ssl, buffer, size);
+  int retry = 0;
+  checkResult(read, retry);
+  if (retry)
+    return 0;
+  return isFatal() ? -1 : read;
 }
 
 int SecureSocket::secureWrite(const void *buffer, int size, int &wrote)
 {
   std::scoped_lock ssl_lock{ssl_mutex_};
 
-  if (m_ssl->m_ssl != nullptr) {
-    LOG_VERBOSE("writing secure socket: %p", this);
-
-    wrote = SSL_write(m_ssl->m_ssl, buffer, size);
-
-    int retry = 0;
-
-    // Check result will cleanup the connection in the case of a fatal
-    checkResult(wrote, retry);
-
-    if (retry) {
-      return 0;
-    }
-
-    if (isFatal()) {
-      return -1;
-    }
-  }
-  // According to SSL spec, r must not be negative and not have an error code
-  // from SSL_get_error(). If this happens, it is itself an error. Let the
-  // parent handle the case
-  return wrote;
+  if (!isSecureReady() || !m_ssl || !m_ssl->m_ssl)
+    return -1;
+  LOG_VERBOSE("writing secure socket: %p", this);
+  wrote = SSL_write(m_ssl->m_ssl, buffer, size);
+  int retry = 0;
+  checkResult(wrote, retry);
+  if (retry)
+    return 0;
+  return isFatal() ? -1 : wrote;
 }
 
 bool SecureSocket::isSecureReady() const
@@ -304,7 +280,9 @@ bool SecureSocket::loadCertificate(const QString &filename)
 {
   std::scoped_lock ssl_lock{ssl_mutex_};
 
-  if (m_ssl->m_context && SSL_CTX_get0_privatekey(m_ssl->m_context)) {
+  if (!m_ssl || !m_ssl->m_context)
+    return false;
+  if (SSL_CTX_get0_privatekey(m_ssl->m_context)) {
     return true;
   }
   if (filename.isEmpty()) {
@@ -345,7 +323,9 @@ void SecureSocket::initContext(bool server)
 
 bool SecureSocket::createSSL()
 {
-  if (!m_ssl->m_ssl && m_ssl->m_context) {
+  if (!m_ssl || !m_ssl->m_context)
+    return false;
+  if (!m_ssl->m_ssl) {
     m_ssl->m_ssl = SSL_new(m_ssl->m_context);
   }
   return m_ssl->m_ssl != nullptr;
@@ -360,6 +340,7 @@ void SecureSocket::freeSSL()
   std::scoped_lock ssl_lock{ssl_mutex_};
 
   const bool notify = !isFatal();
+  m_secureReady = false;
   isFatal(true);
   if (m_ssl) {
     if (m_ssl->m_ssl != nullptr) {
@@ -593,6 +574,7 @@ void SecureSocket::checkResult(int status, int &retry)
 
 void SecureSocket::disconnect()
 {
+  m_secureReady = false;
   using enum EventTypes;
   sendEvent(SocketDisconnected);
   sendEvent(StreamInputShutdown);
@@ -601,7 +583,8 @@ void SecureSocket::disconnect()
 bool SecureSocket::verifyCertFingerprint(const QString &path)
 {
   auto *cert = SSL_get0_peer_certificate(m_ssl->m_ssl);
-  if (!cert || SSL_get_verify_result(m_ssl->m_ssl) != X509_V_OK || SSL_session_reused(m_ssl->m_ssl)) {
+  if (!cert || !SSL_is_init_finished(m_ssl->m_ssl) || SSL_get_verify_result(m_ssl->m_ssl) != X509_V_OK ||
+      SSL_session_reused(m_ssl->m_ssl) || SSL_get_early_data_status(m_ssl->m_ssl) != SSL_EARLY_DATA_NOT_SENT) {
     return false;
   }
   const auto sha256 = deskflow::sslCertFingerprint(cert, QCryptographicHash::Sha256);

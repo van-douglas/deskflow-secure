@@ -61,6 +61,7 @@ private:
   QStringList m_addresses;
   QString m_tls;
   QString m_notice;
+  QString m_retry;
   bool m_quitting = false;
   bool m_stopping = false;
   bool m_restarting = false;

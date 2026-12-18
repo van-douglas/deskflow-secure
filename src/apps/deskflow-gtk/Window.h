@@ -4,7 +4,6 @@
 #pragma once
 
 #include "Widgets.h"
-#include "gui/VersionChecker.h"
 #include "gui/core/CoreProcess.h"
 #include "gui/core/NetworkMonitor.h"
 
@@ -52,7 +51,6 @@ private:
   ServerConfig m_config;
   gui::CoreProcess m_core{m_config};
   gui::NetworkMonitor m_network;
-  VersionChecker m_versions;
   QByteArray m_fingerprint;
   QElapsedTimer m_declined;
   QSet<QString> m_ignored;

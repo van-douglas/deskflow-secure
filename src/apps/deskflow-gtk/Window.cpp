@@ -3,7 +3,9 @@
 
 #include "Window.h"
 
-#include "common/UrlConstants.h"
+#ifdef Q_OS_LINUX
+#include "common/LinuxNetwork.h"
+#endif
 #include "common/VersionInfo.h"
 #include "gui/TlsUtility.h"
 #include "net/PeerTrust.h"
@@ -25,6 +27,9 @@ bool validName(const QString &name)
 
 bool validHosts(const QString &hosts)
 {
+#ifdef Q_OS_LINUX
+  return lan::validHosts(hosts);
+#else
   static const QRegularExpression host(R"(\A[A-Za-z0-9_][A-Za-z0-9_.-]{0,254}\z)");
   static const QRegularExpression port(R"(\A[0-9]{1,5}\z)");
   for (const auto &item : hosts.split(',')) {
@@ -41,6 +46,7 @@ bool validHosts(const QString &hosts)
       return false;
   }
   return true;
+#endif
 }
 
 Window::Window(GtkApplication *app) : m_window(adw_application_window_new(app))
@@ -167,8 +173,6 @@ Window::Window(GtkApplication *app) : m_window(adw_application_window_new(app))
   m_network.startMonitoring();
   refreshSettings();
   present();
-  if (Settings::value(Settings::Gui::AutoUpdateCheck).toBool())
-    m_versions.checkLatest();
   if (Settings::value(Settings::Gui::AutoStartCore).toBool() && (mode == Settings::Client || mode == Settings::Server))
     start();
 }
@@ -221,8 +225,6 @@ void Window::buildMenu(AdwHeaderBar *header)
     adw_about_dialog_set_developer_name(about, "Deskflow Developers");
     adw_about_dialog_set_version(about, kDisplayVersion);
     adw_about_dialog_set_comments(about, kAppDescription);
-    adw_about_dialog_set_website(about, kUrlApp.toUtf8());
-    adw_about_dialog_set_support_url(about, kUrlHelp.toUtf8());
     adw_about_dialog_set_copyright(about, kCopyright);
     adw_about_dialog_set_license_type(about, GTK_LICENSE_GPL_2_0_ONLY);
     adw_dialog_present(ADW_DIALOG(about), m_window);
@@ -309,9 +311,6 @@ void Window::bindCore()
   connect(&m_network, &NetworkMonitor::ipAddressesChanged, this, [this](const QStringList &addresses) {
     m_addresses = addresses;
     update();
-  });
-  connect(&m_versions, &VersionChecker::updateFound, this, [this](const QString &version) {
-    alert(m_window, "Deskflow update available", QString("Version %1 is available at deskflow.org.").arg(version));
   });
   connect(&m_core, &CoreProcess::logLine, this, &Window::log);
   connect(&m_core, &CoreProcess::peerFingerprint, this, &Window::pair);
@@ -418,8 +417,12 @@ void Window::update()
   gtk_widget_remove_css_class(m_run, running ? "suggested-action" : "destructive-action");
   gtk_widget_add_css_class(m_run, running ? "destructive-action" : "suggested-action");
 
+#ifdef Q_OS_LINUX
+  const auto addresses = lan::policy() ? QStringList{lan::policy()->address} : QStringList{};
+#else
   const auto bind = Settings::value(Settings::Core::Interface).toString();
   const auto addresses = bind.isEmpty() ? m_addresses : QStringList{bind};
+#endif
   setSubtitle(m_address, addresses.isEmpty() ? "No active network" : addresses.first());
   gtk_widget_set_tooltip_text(m_address, addresses.join('\n').toUtf8());
   gtk_widget_set_sensitive(m_address, !addresses.isEmpty());
@@ -437,6 +440,19 @@ void Window::update()
   const auto code = PeerTrust::verificationCode(m_fingerprint);
   setSubtitle(m_identity, code.isEmpty() ? "View or create a certificate" : "Verification code  " + code);
 
+#ifdef Q_OS_LINUX
+  if (lan::active() && !lan::policy()) {
+    setSubtitle(m_address, "No approved network");
+    gtk_widget_set_sensitive(m_run, false);
+    gtk_image_set_from_icon_name(GTK_IMAGE(m_icon), "network-offline-symbolic");
+    gtk_label_set_text(GTK_LABEL(m_status), "Network access blocked");
+    gtk_label_set_text(
+        GTK_LABEL(m_detail),
+        QString("Install a network policy at %1 and restart Deskflow.").arg(lan::Policy::path()).toUtf8()
+    );
+    return;
+  }
+#endif
   QString title = "Ready to share";
   QString detail = "Use this keyboard and mouse on other computers.";
   const char *icon = "input-keyboard-symbolic";
@@ -492,7 +508,14 @@ bool Window::saveConnection(bool interactive)
     return false;
   }
   if (!server() && !validHosts(host) && interactive) {
+#ifdef Q_OS_LINUX
+    alert(
+        m_window, "Enter a LAN address",
+        "Use approved numeric IP addresses only, without ports. Separate multiple addresses with commas."
+    );
+#else
     alert(m_window, "Enter a server address", "Use a hostname or IP address. Separate multiple addresses with commas.");
+#endif
     return false;
   }
   for (const auto &computer : std::as_const(m_config).computers()) {
@@ -520,7 +543,18 @@ bool Window::saveConnection(bool interactive)
 
 void Window::start()
 {
-  if (m_quitting || busy() || !saveConnection(true) || !ensureIdentity())
+  if (m_quitting || busy() || !saveConnection(true))
+    return;
+#ifdef Q_OS_LINUX
+  if (lan::active()) {
+    const auto error = lan::checkAccess(server(), text(m_host));
+    if (!error.isEmpty()) {
+      alert(m_window, "Network access denied", error);
+      return;
+    }
+  }
+#endif
+  if (!ensureIdentity())
     return;
   if (server() && !m_config.useExternalConfig() && !m_config.computerExists(m_config.getServerName())) {
     if (!m_config.ensureServer()) {

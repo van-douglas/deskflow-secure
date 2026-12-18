@@ -38,6 +38,12 @@ add_library(common STATIC
 )
 
 target_link_libraries(common PUBLIC Qt6::Core)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  find_package(PkgConfig REQUIRED)
+  pkg_check_modules(SECCOMP REQUIRED IMPORTED_TARGET libseccomp>=2.5)
+  target_sources(common PRIVATE LanPolicy.cpp LanPolicy.h LinuxNetwork.cpp LinuxNetwork.h LinuxNetworkPrivate.h)
+  target_link_libraries(common PRIVATE PkgConfig::SECCOMP)
+endif()
 if(WIN32)
   target_link_libraries(common PRIVATE advapi32 shell32 ole32 uuid)
 endif()

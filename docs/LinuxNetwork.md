@@ -1,0 +1,42 @@
+# Linux network policy
+
+Linux sharing is off until an administrator approves a network on each machine. These rules apply to GTK, the Qt interface and direct launches of `deskflow-core`. They also apply to encrypted sessions. The Linux controls require [Landlock ABI 4 or newer](https://docs.kernel.org/userspace-api/landlock.html), [seccomp filtering](https://man7.org/linux/man-pages/man2/seccomp.2.html) and access to `/proc/self/fd`. The application refuses normal startup if it cannot establish kernel isolation. The exact commands `--help` and `--version` can print metadata without starting sharing.
+
+## Approve two computers
+
+1. On each machine, run `id -u` as the desktop user and `ip -brief address` to identify the local interface and address. Use stable addresses on the same directly connected, trusted network. Confirm both computers' identities independently.
+2. An administrator creates `/etc/deskflow/network-UID.conf` on each machine, substituting the local numeric user ID for `UID`. For example, user 1000 reads `/etc/deskflow/network-1000.conf`. Use a root-owned directory such as `root:root` mode `0755`. Make the regular file owned by root with a private group containing only the intended user, mode `0640`. Deskflow rejects symlinks, world-readable policy files and group- or world-writable files or directories. The user must have read access to the file. Keep secrets out of this file.
+3. Replace the example device names and addresses below with the ones you verified. Include only the directions needed. Both machines must use the same TCP service port.
+4. Restart Deskflow on both machines. In GTK, **Preferences → Connection** shows the policy for the selected role. Select **Server** on the machine sharing its keyboard and mouse. On the other machine select **Client** and enter the approved numeric server address without a port.
+5. Verify both pairing codes on the actual devices and grant only the needed keyboard and clipboard permissions. An allowed IP alone cannot authorize a peer to access input or clipboard data.
+
+The server at `192.168.50.2` accepts just one client.
+
+```text
+enp3s0 192.168.50.2 24800
+accept 192.168.50.3
+```
+
+The client at `192.168.50.3` can initiate connections only to that server.
+
+```text
+enp2s0 192.168.50.3 24800
+connect 192.168.50.2
+```
+
+The first line gives the interface name, local address and TCP service port from 1024 through 65535. A client uses an ephemeral source port. Add up to 32 distinct `accept` and 32 distinct `connect` entries. At least one entry is required. Blank lines and lines beginning with `#` are ignored. The whole file must fit in 8192 bytes.
+
+Use one address family per file. The parser accepts canonical private IPv4 addresses in `10.0.0.0/8`, `172.16.0.0/12` and `192.168.0.0/16`, or IPv6 unique local addresses in `fc00::/7`. Enter individual addresses, without CIDR suffixes, brackets, zones, hostnames or wildcards. Loopback tests can use `lo` with only `127.0.0.1` or only `::1`. Every listed peer must pass the interface subnet check. Point-to-point links are excluded.
+
+## Change or revoke access
+
+Stop sharing before maintenance. Remove an address or direction to revoke it, or remove the policy to block all sharing. Restart Deskflow after a change, including replacement of the file with an identical copy. A running core checks the policy, interface and helper once per second and requests shutdown on failure. Scheduling, helper timeouts and clean shutdown can delay this. For an immediate packet cutoff, use the host firewall. Also revoke the pairing under **Identity and pairings** if the machine is no longer trusted.
+
+If GTK displays **Network access blocked**, verify the numeric user ID, ownership, file permissions and syntax. If the approved interface is unavailable, check that the exact address is still assigned and that all peers are on its subnet. Portable settings and command-line settings files cannot widen the policy. Linux also disables pointer enter and leave commands. The application no longer checks for updates. Arrange security updates through your software distribution process.
+
+## What the controls cover
+
+- The GUI and core cannot create IP sockets or initiate a direct TCP bind or connect. A separate unprivileged helper starts before Deskflow loads identities or input data. It closes unrelated descriptors and restricts filesystem reads to the original policy file. The kernel limits the helper to the selected IP family, TCP socket type and permitted bind and connect ports.
+- The helper accepts requests by peer index over a private Unix socket. It binds TCP sockets to the named interface and address, disables gateway routing and sets a hop limit of one. It keeps the listening socket and passes only approved connections to the core. The core rechecks the endpoint before TLS. Deskflow performs no forward or reverse DNS lookups for sharing.
+- Without a packet firewall, the kernel can complete a TCP handshake with an unapproved source before the helper drops it. To filter those packets as well, review the optional `deskflow.nft.example` with the administrator. Its IPv4 example matches the server above. On the client change the local interface and address, leave the clients set empty and put the server in the servers set. The table reserves the selected TCP port across the entire host in both directions, including dropping IPv6 traffic on that port. Adapt it to the network and existing firewall before deployment. [nftables](https://netfilter.org/projects/nftables/manpage.html) can validate the rules with `nft --check --file`. Deskflow does not install, modify or verify the host firewall.
+- This is a limit on Deskflow's direct networking. The helper, operating system, local IPC services and approved computers remain trusted. An approved peer, VPN, bridge, desktop service or another local application could relay traffic. A hostile process with control of the desktop session or administrator privileges is outside this boundary. The GUI and core still need local access to desktop services, settings and identities. Filesystem isolation of the helper does not isolate all desktop applications from each other.

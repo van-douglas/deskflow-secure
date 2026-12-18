@@ -4,6 +4,10 @@
 #include "Window.h"
 
 #include "common/ExitCodes.h"
+#ifdef Q_OS_LINUX
+#include "common/LinuxNetwork.h"
+#endif
+
 #include "common/UrlConstants.h"
 #include "common/VersionInfo.h"
 #include "gui/Diagnostic.h"
@@ -19,6 +23,12 @@ using deskflow::gtk::Window;
 
 int main(int argc, char **argv)
 {
+#ifdef Q_OS_LINUX
+  if (!deskflow::lan::metadataOnly(argc, argv) && !deskflow::lan::initialize(false)) {
+    fputs("Deskflow requires Linux network isolation (Landlock ABI 4 and seccomp).\n", stderr);
+    return s_exitFailed;
+  }
+#endif
   QCoreApplication backend(argc, argv);
   QCoreApplication::setApplicationName(kAppName);
   QCoreApplication::setApplicationVersion(kVersion);

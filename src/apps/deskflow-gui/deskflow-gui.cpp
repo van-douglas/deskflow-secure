@@ -8,6 +8,11 @@
 
 #include "common/Constants.h"
 #include "common/ExitCodes.h"
+#include <QtGlobal>
+#ifdef Q_OS_LINUX
+#include "common/LinuxNetwork.h"
+#endif
+
 #include "common/I18N.h"
 #include "common/PlatformInfo.h"
 #include "common/UrlConstants.h"
@@ -43,6 +48,12 @@ const static auto kHeader = QStringLiteral("%1: %2\n").arg(kAppName, kDisplayVer
 
 int main(int argc, char *argv[])
 {
+#ifdef Q_OS_LINUX
+  if (!deskflow::lan::metadataOnly(argc, argv) && !deskflow::lan::initialize(false)) {
+    fputs("Deskflow requires Linux network isolation (Landlock ABI 4 and seccomp).\n", stderr);
+    return s_exitFailed;
+  }
+#endif
   // Do not show ICC messages
 #if defined(Q_OS_UNIX) && defined(QT_DEBUG)
   // Fixes Fedora bug where qDebug() messages aren't printed.

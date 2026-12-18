@@ -9,6 +9,10 @@
 
 #include "arch/Arch.h"
 #include "arch/ArchException.h"
+#ifdef Q_OS_LINUX
+#include "common/LinuxNetwork.h"
+#endif
+
 #include "arch/unix/ArchMultithreadPosix.h"
 #include "arch/unix/XArchUnix.h"
 
@@ -72,6 +76,15 @@ void ArchNetworkBSD::init()
 
 ArchSocket ArchNetworkBSD::newSocket(AddressFamily family, SocketType type)
 {
+#ifdef Q_OS_LINUX
+  // The broker creates an already bound or connecting TCP socket once the
+  // actual endpoint is known. Never give the core an unrestricted descriptor.
+  if (deskflow::lan::active()) {
+    if (type != SocketType::Stream || !deskflow::lan::policy())
+      throwError(EACCES);
+    return new ArchSocketImpl{-1, 1};
+  }
+#endif
   // create socket
   int fd = socket(s_family[static_cast<int>(family)], s_type[static_cast<int>(type)], 0);
   if (fd == -1) {
@@ -118,7 +131,7 @@ void ArchNetworkBSD::closeSocket(ArchSocket s)
 
   // close the socket if necessary
   if (doClose) {
-    if (close(s->m_fd) == -1) {
+    if (s->m_fd >= 0 && close(s->m_fd) == -1) {
       // close failed.  restore the last ref and throw.
       int err = errno;
       {
@@ -154,6 +167,21 @@ void ArchNetworkBSD::bindSocket(ArchSocket s, ArchNetAddress addr)
   assert(s != nullptr);
   assert(addr != nullptr);
 
+#ifdef Q_OS_LINUX
+  if (deskflow::lan::active()) {
+    const auto *local = TYPED_ADDR(struct sockaddr, addr);
+    const auto &policy = deskflow::lan::policy();
+    if (s->m_fd >= 0 || !policy || deskflow::lan::numericAddress(local) != policy->address)
+      throwError(EACCES);
+    // Client source port zero is bound by the broker at connect time.
+    if (deskflow::lan::portOf(local) != 0) {
+      s->m_fd = deskflow::lan::listenSocket(local);
+      if (s->m_fd < 0)
+        throwError(errno);
+    }
+    return;
+  }
+#endif
   if (bind(s->m_fd, TYPED_ADDR(struct sockaddr, addr), addr->m_len) == -1) {
     throwError(errno);
   }
@@ -163,6 +191,13 @@ void ArchNetworkBSD::listenOnSocket(ArchSocket s)
 {
   assert(s != nullptr);
 
+#ifdef Q_OS_LINUX
+  if (deskflow::lan::active()) {
+    if (s->m_fd < 0)
+      throwError(EACCES);
+    return; // The broker has already filtered and started the listener.
+  }
+#endif
   // hardcoding backlog
   if (listen(s->m_fd, 3) == -1) {
     throwError(errno);
@@ -180,7 +215,15 @@ ArchSocket ArchNetworkBSD::acceptSocket(ArchSocket s, ArchNetAddress *addr)
     peer = std::make_unique<ArchNetAddressImpl>();
   }
 
-  int fd = accept(s->m_fd, peer ? TYPED_ADDR(struct sockaddr, peer) : nullptr, peer ? &peer->m_len : nullptr);
+  int fd;
+#ifdef Q_OS_LINUX
+  if (deskflow::lan::active()) {
+    fd = deskflow::lan::acceptSocket(s->m_fd, peer ? &peer->m_addr : nullptr);
+    if (peer)
+      peer->m_len = peer->m_addr.ss_family == AF_INET ? sizeof(sockaddr_in) : sizeof(sockaddr_in6);
+  } else
+#endif
+    fd = accept(s->m_fd, peer ? TYPED_ADDR(struct sockaddr, peer) : nullptr, peer ? &peer->m_len : nullptr);
   if (fd == -1) {
     int err = errno;
     if (err == EAGAIN) {
@@ -214,6 +257,17 @@ bool ArchNetworkBSD::connectSocket(ArchSocket s, ArchNetAddress addr)
   assert(s != nullptr);
   assert(addr != nullptr);
 
+#ifdef Q_OS_LINUX
+  if (deskflow::lan::active()) {
+    if (s->m_fd >= 0)
+      throwError(EACCES);
+    s->m_fd = deskflow::lan::connectSocket(TYPED_ADDR(struct sockaddr, addr));
+    if (s->m_fd < 0)
+      throwError(errno);
+    s->m_expectedPeer = addr->m_addr;
+    return false; // The normal poll/SO_ERROR path completes nonblocking connects.
+  }
+#endif
   if (connect(s->m_fd, TYPED_ADDR(struct sockaddr, addr), addr->m_len) == -1) {
     if (errno == EISCONN) {
       return true;
@@ -360,6 +414,13 @@ void ArchNetworkBSD::throwErrorOnSocket(ArchSocket s)
     err = errno;
   }
 
+#ifdef Q_OS_LINUX
+  if (!err && deskflow::lan::active() && s->m_expectedPeer.ss_family != AF_UNSPEC) {
+    if (!deskflow::lan::approvedConnection(s->m_fd, reinterpret_cast<sockaddr *>(&s->m_expectedPeer), nullptr))
+      throwError(EACCES);
+    s->m_expectedPeer = {};
+  }
+#endif
   // throw if there's an error
   if (err != 0) {
     throwError(err);
@@ -386,7 +447,12 @@ void ArchNetworkBSD::setBlockingOnSocket(int fd, bool blocking) const
 
 bool ArchNetworkBSD::setNoDelayOnSocket(ArchSocket s, bool noDelay)
 {
-  assert(s != nullptr);
+  if (!s)
+    throwError(EINVAL);
+#ifdef Q_OS_LINUX
+  if (deskflow::lan::active() && s->m_fd < 0)
+    return false; // Applied when the broker creates the socket.
+#endif
 
   // get old state
   int oflag;
@@ -406,9 +472,12 @@ bool ArchNetworkBSD::setNoDelayOnSocket(ArchSocket s, bool noDelay)
 
 void ArchNetworkBSD::setKeepAliveOnSocket(ArchSocket s, bool keepAlive)
 {
-  if (!s) {
+  if (!s)
     throwError(EINVAL);
-  }
+#ifdef Q_OS_LINUX
+  if (deskflow::lan::active() && s->m_fd < 0)
+    return; // Applied when the broker creates the socket.
+#endif
   int opt = keepAlive;
   if (setsockopt(s->m_fd, SOL_SOCKET, SO_KEEPALIVE, reinterpret_cast<const optval_t *>(&opt), sizeof(opt)) == -1) {
     throwError(errno);
@@ -417,7 +486,12 @@ void ArchNetworkBSD::setKeepAliveOnSocket(ArchSocket s, bool keepAlive)
 
 bool ArchNetworkBSD::setReuseAddrOnSocket(ArchSocket s, bool reuse)
 {
-  assert(s != nullptr);
+  if (!s)
+    throwError(EINVAL);
+#ifdef Q_OS_LINUX
+  if (deskflow::lan::active() && s->m_fd < 0)
+    return false; // Applied when the broker creates the socket.
+#endif
 
   // get old state
   int oflag;
@@ -480,6 +554,18 @@ ArchNetAddress ArchNetworkBSD::copyAddr(ArchNetAddress addr)
 
 std::vector<ArchNetAddress> ArchNetworkBSD::nameToAddr(const std::string &name)
 {
+#ifdef Q_OS_LINUX
+  if (deskflow::lan::active()) {
+    const auto text = QString::fromStdString(name);
+    const auto &policy = deskflow::lan::policy();
+    if (!policy || (text != policy->address && !policy->outgoing.contains(text)))
+      throwNameError(HOST_NOT_FOUND);
+    auto *addr = new ArchNetAddressImpl;
+    addr->m_addr = deskflow::lan::endpoint(text, 0);
+    addr->m_len = addr->m_addr.ss_family == AF_INET ? sizeof(sockaddr_in) : sizeof(sockaddr_in6);
+    return {addr};
+  }
+#endif
   struct addrinfo hints;
   struct in6_addr serveraddr;
 
@@ -533,6 +619,10 @@ std::string ArchNetworkBSD::addrToName(ArchNetAddress addr)
 {
   assert(addr != nullptr);
 
+#ifdef Q_OS_LINUX
+  if (deskflow::lan::active())
+    return addrToString(addr);
+#endif
   // mutexed name lookup (ugh)
   std::scoped_lock lock{m_mutex};
   char host[1024];

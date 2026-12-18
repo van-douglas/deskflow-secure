@@ -4,6 +4,9 @@
 #include "Window.h"
 
 #include "common/LogLevel.h"
+#ifdef Q_OS_LINUX
+#include "common/LinuxNetwork.h"
+#endif
 #include "gui/TlsUtility.h"
 
 namespace deskflow::gtk {
@@ -49,12 +52,24 @@ void Window::preferences()
   }
   flag(general, "Prevent sleep while sharing", Core::PreventSleep);
   flag(general, "Show version in window title", Gui::ShowVersionInTitle);
-  flag(general, "Check for updates on startup", Gui::AutoUpdateCheck);
   flag(general, "Hide missing keyboard layout warnings", Gui::IgnoreMissingKeyboardLayouts);
 
   auto *network = group(form.body, "Connection");
+#ifdef Q_OS_LINUX
+  row(network, "security-high-symbolic", "Administrator policy", lan::Policy::path());
+  if (const auto &policy = lan::policy(); policy) {
+    row(network, "network-wired-symbolic", "Local address",
+        QString("%1 on %2").arg(policy->address, QString::fromLatin1(policy->device)));
+    row(network, nullptr, "TCP port", QString::number(policy->port));
+    const auto &peers = server() ? policy->incoming : policy->outgoing;
+    row(network, nullptr, server() ? "Approved clients" : "Approved servers",
+        peers.isEmpty() ? QString("None") : peers.join(", "));
+  }
+#else
   spin(network, "Port", Core::Port, 1, 65535);
+#endif
   if (server()) {
+#ifndef Q_OS_LINUX
     auto interfaces = gui::NetworkMonitor::validAddresses();
     const auto bind = Settings::value(Core::Interface).toString();
     if (!bind.isEmpty() && !interfaces.contains(bind))
@@ -62,9 +77,12 @@ void Window::preferences()
     interfaces.prepend("All interfaces");
     const int current = bind.isEmpty() ? 0 : static_cast<int>(interfaces.indexOf(bind));
     auto *interface = choice(network, "Listen on", interfaces, current);
+#endif
     auto *protocol = choice(network, "Protocol", {"Synergy", "Barrier"}, static_cast<int>(Settings::networkProtocol()));
     writes.append([=] {
+#ifndef Q_OS_LINUX
       Settings::setValue(Core::Interface, selected(interface) == 0 ? QString() : interfaces.value(selected(interface)));
+#endif
       Settings::setValue(Server::Protocol, networkProtocolToOption(static_cast<NetworkProtocol>(selected(protocol))));
     });
     auto *heartbeat = flag(network, "Send heartbeats", Server::EnableHeartbeat);
@@ -102,12 +120,13 @@ void Window::preferences()
   auto *path = edit(logging, "Log file", Log::File);
   browse(path, true);
   depend(file, path);
+#ifndef Q_OS_LINUX
   auto *commands = group(form.body, "Local commands", "Only enable commands you trust.");
   auto *enter = flag(commands, "Run when the pointer enters", Core::EnableEnterCommand);
   depend(enter, edit(commands, "Enter command", Core::ComputerEnterCommand));
   auto *leave = flag(commands, "Run when the pointer leaves", Core::EnableExitCommand);
   depend(leave, edit(commands, "Exit command", Core::ComputerExitCommand));
-
+#endif
   on(form.apply, "clicked", [=, this] {
     const auto certificate = text(cert).trimmed();
     if (!QDir::isAbsolutePath(certificate) ||

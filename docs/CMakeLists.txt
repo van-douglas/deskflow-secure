@@ -14,6 +14,7 @@ add_custom_target(docs ALL
     Security.md
     HelpMain.md
     Configuration.md
+    LinuxNetwork.md
     Issues.md
 )
 
@@ -22,10 +23,15 @@ install(
     Readme.md
     HelpMain.md
     Configuration.md
+    LinuxNetwork.md
     Issues.md
     Security.md
   DESTINATION ${CMAKE_INSTALL_DOCDIR}
 )
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  install(FILES ${CMAKE_SOURCE_DIR}/deploy/linux/deskflow.nft.example DESTINATION ${CMAKE_INSTALL_DOCDIR})
+endif()
 
 # Make sure that help docs are moved.
 add_custom_command(
@@ -36,6 +42,9 @@ add_custom_command(
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
       ${CMAKE_CURRENT_SOURCE_DIR}/Configuration.md
       ${CMAKE_CURRENT_BINARY_DIR}/Configuration.md
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+      ${CMAKE_CURRENT_SOURCE_DIR}/LinuxNetwork.md
+      ${CMAKE_CURRENT_BINARY_DIR}/LinuxNetwork.md
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
       ${CMAKE_CURRENT_SOURCE_DIR}/Issues.md
       ${CMAKE_CURRENT_BINARY_DIR}/Issues.md

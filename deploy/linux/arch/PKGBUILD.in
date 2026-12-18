@@ -21,6 +21,7 @@ depends=(
   libice
   libportal
   libsecret
+  libseccomp
   libsm
   libstdc++
   libx11

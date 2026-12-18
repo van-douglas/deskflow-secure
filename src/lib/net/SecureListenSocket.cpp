@@ -29,7 +29,12 @@ std::unique_ptr<IDataSocket> SecureListenSocket::accept()
 {
   std::unique_ptr<SecureSocket> secureSocket;
   try {
-    secureSocket = std::make_unique<SecureSocket>(events(), socketMultiplexer(), ARCH->acceptSocket(socket(), nullptr));
+    auto peer = ARCH->acceptSocket(socket(), nullptr);
+    if (!peer) {
+      setListeningJob();
+      return nullptr;
+    }
+    secureSocket = std::make_unique<SecureSocket>(events(), socketMultiplexer(), peer);
     secureSocket->initSsl(true);
 
     setListeningJob();
@@ -43,9 +48,7 @@ std::unique_ptr<IDataSocket> SecureListenSocket::accept()
 
     return secureSocket;
   } catch (ArchNetworkException &) {
-    if (secureSocket) {
-      setListeningJob();
-    }
+    setListeningJob();
     return nullptr;
   } catch (std::exception &ex) {
     if (secureSocket) {

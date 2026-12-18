@@ -6,9 +6,11 @@
 
 #include "Settings.h"
 
+#ifdef Q_OS_LINUX
+#include "common/LinuxNetwork.h"
+#endif
 #include "LogLevel.h"
 #include "NetworkProtocol.h"
-#include "UrlConstants.h"
 #include "common/IpcSecurity.h"
 #include "common/KeyboardModifier.h"
 
@@ -354,9 +356,6 @@ QVariant Settings::defaultValue(const QString &key)
   if (key == Daemon::Elevate)
     return !Settings::isPortableMode();
 
-  if (key == Gui::UpdateCheckUrl)
-    return kUrlUpdateCheck;
-
   if (key == Server::ExternalConfigFile)
     return QStringLiteral("%1/%2-server.conf").arg(Settings::settingsPath(), kAppId);
 
@@ -504,6 +503,17 @@ void Settings::setValue(const QString &key, const QVariant &value)
 
 QVariant Settings::value(const QString &key)
 {
+#ifdef Q_OS_LINUX
+  if (deskflow::lan::active() && (key == Core::EnableEnterCommand || key == Core::EnableExitCommand))
+    return false;
+  // The network policy takes precedence over both normal and portable settings.
+  if (const auto &policy = deskflow::lan::policy(); policy) {
+    if (key == Core::Port)
+      return int(policy->port);
+    if (key == Core::Interface)
+      return policy->address;
+  }
+#endif
   const bool useState = Settings::m_stateKeys.contains(key) && !instance()->isPortableMode();
   auto settings = useState ? instance()->m_stateSettings : instance()->m_settings;
   return settings->value(key, defaultValue(key));

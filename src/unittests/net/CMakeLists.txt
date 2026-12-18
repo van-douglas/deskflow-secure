@@ -40,3 +40,13 @@ if(UNIX)
     WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/src/lib/net"
   )
 endif()
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  create_test(
+    NAME LinuxNetworkTests
+    DEPENDS common
+    LIBS Qt6::Network
+    SOURCE LinuxNetworkTests.cpp
+    WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/src/lib/net"
+  )
+endif()

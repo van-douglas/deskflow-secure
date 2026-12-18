@@ -13,6 +13,12 @@
 #include "base/Log.h"
 #include "common/Constants.h"
 #include "common/ExitCodes.h"
+#ifdef Q_OS_LINUX
+#include "common/LinuxNetwork.h"
+#include "common/Settings.h"
+#include <QTimer>
+#endif
+
 #include "deskflow/ClientApp.h"
 #include "deskflow/ServerApp.h"
 #include "deskflow/ipc/CoreIpcServer.h"
@@ -75,6 +81,12 @@ App *createApp(const CoreArgParser &parser, EventQueue &events, const QString &p
 
 int main(int argc, char **argv)
 {
+#ifdef Q_OS_LINUX
+  if (!deskflow::lan::metadataOnly(argc, argv) && !deskflow::lan::initialize(true)) {
+    fputs("Deskflow requires Linux network isolation (Landlock ABI 4 and seccomp).\n", stderr);
+    return s_exitFailed;
+  }
+#endif
 #if defined(Q_OS_WIN)
   ArchMiscWindows::setInstanceWin32(GetModuleHandle(nullptr));
 #endif
@@ -122,6 +134,15 @@ int main(int argc, char **argv)
 
   parser.parse();
 
+#ifdef Q_OS_LINUX
+  const auto hosts = Settings::value(Settings::Client::RemoteHost).toString();
+  const auto denied = deskflow::lan::checkAccess(parser.serverMode(), hosts);
+  if (!denied.isEmpty()) {
+    QTextStream(stderr) << denied << '\n';
+    return s_exitFailed;
+  }
+#endif
+
   EventQueue events;
   const auto processName = QFileInfo(argv[0]).fileName();
 
@@ -137,6 +158,23 @@ int main(int argc, char **argv)
   QObject::connect(&coreThread, &QThread::finished, &app, &QCoreApplication::quit);
   coreApp->run(coreThread);
 
+#ifdef Q_OS_LINUX
+  // Request a clean stop even for an idle, already paired session if the
+  // policy is revoked, the network changes or the helper disappears.
+  QTimer policyTimer;
+  bool revoked = false;
+  QObject::connect(&policyTimer, &QTimer::timeout, &app, [&] {
+    const auto error = deskflow::lan::checkAccess(parser.serverMode(), hosts);
+    if (!error.isEmpty()) {
+      policyTimer.stop();
+      revoked = true;
+      QTextStream(stderr) << error << '\n';
+      coreApp->quit();
+    }
+  });
+  policyTimer.start(1000);
+#endif
+
   int exitCode = QCoreApplication::exec();
   coreThread.wait();
 
@@ -144,6 +182,10 @@ int main(int argc, char **argv)
     exitCode = coreApp->getExitCode();
   }
   delete coreApp;
+#ifdef Q_OS_LINUX
+  if (revoked)
+    return s_exitFailed; // Do not automatically restart a revoked session.
+#endif
 
   LOG_DEBUG("core exited, code: %d", exitCode);
   return exitCode;

@@ -38,24 +38,24 @@ runs:
             if [ "$DISTRO" == "debian" ]; then
               apt update -qqq > /dev/null
               apt install -qqq cmake build-essential ninja-build \
-                xorg-dev libx11-dev libxtst-dev libssl-dev libsecret-1-dev libxkbfile-dev \
+                xorg-dev libx11-dev libxtst-dev libssl-dev libsecret-1-dev libseccomp-dev libxkbfile-dev \
                 qt6-base-dev qt6-tools-dev libxkbregistry-dev libxkbcommon-dev \
                 libei-dev libportal-dev help2man -y >/dev/null
             elif [ "$DISTRO" == "fedora" ]; then
               dnf config-manager setopt fedora-cisco-openh264.enabled=0
-              dnf install -y cmake make ninja-build gcc-c++ rpm-build openssl-devel libsecret-devel \
+              dnf install -y cmake make ninja-build gcc-c++ rpm-build openssl-devel libsecret-devel libseccomp-devel \
                 libXtst-devel libxkbfile-devel qt6-qtbase-devel qt6-qttools-devel libxkbcommon-x11-devel \
                 libei-devel libxkbcommon-devel libportal-devel help2man libXinerama-devel libXrandr-devel
             elif [ "$DISTRO" == "suse" ]; then
               zypper refresh
               zypper install -y --force-resolution \
-                cmake make ninja gcc-c++ rpm-build libopenssl-devel libsecret-devel \
+                cmake make ninja gcc-c++ rpm-build libopenssl-devel libsecret-devel libseccomp-devel \
                 libXtst-devel libxkbfile-devel qt6-base-devel qt6-tools-devel \
                 qt6-linguist-devel libxkbcommon-devel libxkbcommon-x11-devel libxkbregistry-devel \
                 libei-devel libportal-devel help2man libXinerama-devel libXrandr-devel
             elif [ "$DISTRO" == "arch" ]; then
               pacman -Syu --noconfirm base-devel cmake ninja \
-                gcc openssl libsecret libxtst libxkbfile libei libportal libxkbcommon-x11 \
+                gcc openssl libsecret libseccomp libxtst libxkbfile libei libportal libxkbcommon-x11 \
                 gtk4 libadwaita xorg-server-xvfb xorg-xauth ttf-dejavu \
                 qt6-base qt6-tools qt6-svg qt6-translations qt6-declarative help2man doxygen graphviz rsync libxkbcommon libxinerama libxrandr
             else

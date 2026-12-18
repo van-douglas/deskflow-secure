@@ -10,6 +10,7 @@
 #include "arch/IArchMultithread.h"
 #include "arch/IArchNetwork.h"
 
+#include <QtSystemDetection>
 #include <memory>
 #include <mutex>
 #include <poll.h>
@@ -28,6 +29,9 @@ class ArchSocketImpl
 public:
   int m_fd;
   int m_refCount;
+#ifdef Q_OS_LINUX
+  sockaddr_storage m_expectedPeer{};
+#endif
 };
 
 class ArchNetAddressImpl

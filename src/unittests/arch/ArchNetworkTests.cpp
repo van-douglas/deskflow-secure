@@ -512,9 +512,13 @@ private Q_SLOTS:
     ARCH->setKeepAliveOnSocket(connection.socket.get(), false);
   }
 
-  void setKeepAliveOnSocket_nullSocket_throwsSupportError()
+  void socketOptions_nullSocket_throwSupportError()
   {
     QVERIFY_THROWS_EXCEPTION(ArchNetworkSupportException, ARCH->setKeepAliveOnSocket(nullptr, true));
+#ifdef Q_OS_UNIX
+    QVERIFY_THROWS_EXCEPTION(ArchNetworkSupportException, ARCH->setNoDelayOnSocket(nullptr, true));
+    QVERIFY_THROWS_EXCEPTION(ArchNetworkSupportException, ARCH->setReuseAddrOnSocket(nullptr, true));
+#endif
   }
 
   void unblockPollSocket_wakesPollingThread()

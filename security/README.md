@@ -1,5 +1,7 @@
 # Deskflow security audit
 
+**Linux network isolation.** The [network policy guide](../docs/LinuxNetwork.md) covers mandatory approval of interfaces, addresses and peers, the separate socket helper, revocation and the optional [nftables rules](../deploy/linux/deskflow.nft.example).
+
 **Linux and GTK, December 18, 2026.** The [verification report](gtk-verification.md) covers the GTK port at `856b871ea`, the subsequent fixes for two startup races and clipboard ownership, pairing tests, Linux packages and remaining sanitizer diagnostics.
 
 **Follow-up hardening.** See the [transport and input privacy report](transport-hardening.md) and the **Transport** sheet in the [workbook](audit-findings.xlsx) for DF-19 through DF-26, including the new pairing requirements.

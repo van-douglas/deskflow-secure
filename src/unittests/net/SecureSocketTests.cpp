@@ -12,6 +12,10 @@
 #include "net/SecureUtils.h"
 #include "net/SocketMultiplexer.h"
 
+#ifdef Q_OS_LINUX
+#include "common/LinuxNetwork.h"
+#include <QProcess>
+#endif
 #include <QTcpServer>
 #include <openssl/ssl.h>
 
@@ -33,10 +37,20 @@ void SecureSocketTests::loopback()
   const auto clientPath = dir.filePath("client.pem");
   Settings::setValue(Settings::Security::Certificate, serverPath);
   QTcpServer probe;
-  QVERIFY(probe.listen(QHostAddress::LocalHost, 0));
-  const auto port = probe.serverPort();
-  const auto endpoint = QStringLiteral("[127.0.0.1]:%1").arg(port);
-  NetworkAddress address("127.0.0.1", port);
+  auto ip = QStringLiteral("127.0.0.1");
+  quint16 port;
+#ifdef Q_OS_LINUX
+  if (deskflow::lan::active()) {
+    ip = deskflow::lan::policy()->address;
+    port = deskflow::lan::policy()->port;
+  } else
+#endif
+  {
+    QVERIFY(probe.listen(QHostAddress::LocalHost, 0));
+    port = probe.serverPort();
+  }
+  const auto endpoint = QStringLiteral("[%1]:%2").arg(ip).arg(port);
+  NetworkAddress address(ip.toStdString(), port);
   address.resolve();
   for (const auto &path : {clientPath, serverPath}) {
     deskflow::generatePemSelfSignedCert(path, deskflow::KeyStorage::OwnerOnlyFile);
@@ -61,7 +75,7 @@ void SecureSocketTests::loopback()
 
   EventQueue events;
   SocketMultiplexer multiplexer;
-  const auto family = IArchNetwork::AddressFamily::INet;
+  const auto family = ARCH->getAddrFamily(address.getAddress());
   SecureListenSocket listener(&events, &multiplexer, family);
   SecureSocket client(&events, &multiplexer, family);
   client.initSsl(false);
@@ -121,4 +135,40 @@ void SecureSocketTests::loopback()
   }
 }
 
+#ifdef Q_OS_LINUX
+// The optional namespace test uses the production policy loader, broker and
+// GUI-to-core exec path. Only run this variant with a loopback-only policy.
+int main(int argc, char **argv)
+{
+  using namespace deskflow::lan;
+  if (argc == 2 && !strcmp(argv[1], "--expect-blocked"))
+    return initialize(true) && !policy() && !checkAccess(true, {}).isEmpty() ? 0 : 1;
+  const bool supervisor = argc == 2 && !strcmp(argv[1], "--confined");
+  const bool child = argc == 2 && !strcmp(argv[1], "--confined-core");
+  if (supervisor || child) {
+    if (!initialize(child) || !policy() || policy()->device != "lo" || !checkAccess(true, {}).isEmpty() ||
+        !checkAccess(false, policy()->address).isEmpty() || checkAccess(false, "server.local").isEmpty() ||
+        checkAccess(false, "10.0.0.2").isEmpty())
+      return 1;
+    const auto wrong = deskflow::lan::endpoint(policy()->address, 443);
+    if (listenSocket(reinterpret_cast<const sockaddr *>(&wrong)) >= 0 ||
+        connectSocket(reinterpret_cast<const sockaddr *>(&wrong)) >= 0)
+      return 2;
+    argv[--argc] = nullptr;
+  }
+  QCoreApplication app(argc, argv);
+  if (supervisor) {
+    QProcess process;
+    process.setProcessChannelMode(QProcess::ForwardedChannels);
+    configureCore(process);
+    process.start(app.applicationFilePath(), {"--confined-core"});
+    if (!process.waitForFinished(30000) || process.exitStatus() != QProcess::NormalExit)
+      return 3;
+    return process.exitCode();
+  }
+  SecureSocketTests tests;
+  return QTest::qExec(&tests, argc, argv);
+}
+#else
 QTEST_MAIN(SecureSocketTests)
+#endif

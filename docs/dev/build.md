@@ -4,6 +4,7 @@ To build Deskflow you will a minimum of:
     - [cmake] 3.24+
     - [Qt] 6.7.0+
     - [openssl] 3.5+ with Ed25519 and X25519MLKEM768
+    - Linux builds need libseccomp 2.5+ development files, pkg-config and Linux userspace headers with Landlock ABI 4 (6.7+)
     - libsecret-1 development files and an unlocked Secret Service for GUI identity generation on Linux and BSD
     - [libportal] 0.9.1+ (linux, bsd)
     - [libei] 1.3+ (linux, bsd)
@@ -47,9 +48,17 @@ cmake --build build/gtk
 ./build/gtk/bin/deskflow
 ```
 
+Linux users must [configure a per-user network policy](../LinuxNetwork.md) before sharing. On Arch install `libseccomp`, on Debian install `libseccomp-dev`, and on Fedora or openSUSE install `libseccomp-devel`.
+
 Both interfaces use the same settings, screen layouts, shortcuts and pairings. Keep `deskflow-core` beside `deskflow`. GTK and libadwaita draw the interface. The shared controller uses Qt Core and Network, and the Linux core also uses Qt DBus and Qt Gui for platform integration and image handling. A GTK build with `-DBUILD_TESTS=OFF` skips Qt Test and LinguistTools.
 
 Run `ctest --test-dir build/gtk/src/unittests --output-on-failure` to repeat the tests. The GTK tests use a temporary profile and a test core that runs Deskflow's IPC server without capturing input. They exercise pairing in both roles, cancellation, restart, permission changes and revocation.
+
+On Linux, `LinuxNetworkTests` exercises the kernel restrictions and broker on IPv4 and IPv6 loopback. To also test paired and revoked TLS sessions through the production policy file and GUI-to-core descriptor transfer, use Bubblewrap with unprivileged user namespaces enabled. The script creates a private network namespace and a temporary policy. It needs no access to the host policy.
+
+```sh
+sh src/unittests/net/isolated-lan.sh build/gtk/src/unittests/net/SecureSocketTests
+```
 
 With no display, GtkTests skips the interactive cases. To require those cases on a headless Linux machine, install Xvfb, xauth and a font, then run the same display setup as the Arch CI job.
 

@@ -70,7 +70,6 @@ private Q_SLOTS:
     for (const auto *key : {"XDG_CONFIG_HOME", "XDG_STATE_HOME", "TMPDIR"})
       qputenv(key, m_temp.path().toUtf8());
     Settings::setValue(Settings::Core::ComputerName, "studio");
-    Settings::setValue(Settings::Gui::AutoUpdateCheck, false);
     Settings::setValue(Settings::Gui::AutoStartCore, false);
     if (!gtk_init_check()) {
       QVERIFY2(!qEnvironmentVariableIsSet("DESKFLOW_TEST_REQUIRE_GTK_DISPLAY"), "GTK could not open the test display");
@@ -97,7 +96,14 @@ private Q_SLOTS:
     QVERIFY(!validName("bad name"));
     QVERIFY(!validName("-unstable"));
     QVERIFY(!validName(QString(256, 'x')));
+#ifdef Q_OS_LINUX
+    QVERIFY(validHosts("10.0.0.10, fd00::1"));
+    QVERIFY(!validHosts("studio.local"));
+    QVERIFY(!validHosts("10.0.0.10:24800"));
+    QVERIFY(!validHosts("203.0.113.1"));
+#else
     QVERIFY(validHosts("studio.local, 10.0.0.10:24800, [::1]:1234, ::1"));
+#endif
     QVERIFY(!validHosts(""));
     QVERIFY(!validHosts("server:0"));
     QVERIFY(!validHosts("server:123456"));
@@ -200,7 +206,7 @@ private Q_SLOTS:
     QFETCH(bool, server);
     const QByteArray remote(32, 'b');
     const auto digest = remote.toHex().toUpper();
-    const QByteArray endpoint = server ? "" : "[studio.local]:24800";
+    const QByteArray endpoint = server ? "" : "[10.0.0.10]:24800";
     const auto name = server ? QStringLiteral("guest") : QString::fromLatin1(endpoint);
     const auto path = (server ? Settings::tlsTrustedClientsDb() : Settings::tlsTrustedServersDb()) + ".paired.json";
     QFile request(m_temp.filePath("pairing-request"));
@@ -210,7 +216,7 @@ private Q_SLOTS:
     request.close();
     const auto removeRequest = qScopeGuard([&] { request.remove(); });
     Settings::setValue(Settings::Core::CoreMode, server ? Settings::Server : Settings::Client);
-    Settings::setValue(Settings::Client::RemoteHost, "studio.local");
+    Settings::setValue(Settings::Client::RemoteHost, "10.0.0.10");
     Window window(GTK_APPLICATION(m_app));
     auto *root = GTK_WIDGET(gtk_application_get_active_window(GTK_APPLICATION(m_app)));
     QVERIFY(root);
@@ -352,10 +358,10 @@ private Q_SLOTS:
     auto *host = find(root, ADW_TYPE_ENTRY_ROW, "Server address");
     QVERIFY(client && host);
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(client), true);
-    gtk_editable_set_text(GTK_EDITABLE(host), "studio.local");
+    gtk_editable_set_text(GTK_EDITABLE(host), "10.0.0.10");
     g_signal_emit_by_name(run, "clicked");
     QVERIFY(waitUntil([&] { return find(root, GTK_TYPE_LABEL, "Connected"); }));
-    QCOMPARE(Settings::value(Settings::Client::RemoteHost).toString(), "studio.local");
+    QCOMPARE(Settings::value(Settings::Client::RemoteHost).toString(), "10.0.0.10");
     window.quit();
     QVERIFY(waitUntil([&] { return !gtk_application_get_windows(GTK_APPLICATION(m_app)); }));
   }

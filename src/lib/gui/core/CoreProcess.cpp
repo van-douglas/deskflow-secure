@@ -17,8 +17,7 @@
 #endif
 
 #ifdef Q_OS_LINUX
-#include <signal.h>
-#include <sys/prctl.h>
+#include "common/LinuxNetwork.h"
 #endif
 
 #include <QCoreApplication>
@@ -218,11 +217,7 @@ void CoreProcess::startForegroundProcess(const QStringList &args)
   qInfo("running command: %s", qPrintable(quoted));
 
 #ifdef Q_OS_LINUX
-  m_process->setChildProcessModifier([] {
-    // the core process becomes orphaned when the gui process exits abruptly (e.g. with kill -9),
-    // so ensure the os also kills the core when that happens to the gui.
-    prctl(PR_SET_PDEATHSIG, SIGTERM);
-  });
+  lan::configureCore(*m_process);
 #endif
 
   m_process->start(m_appPath, args);

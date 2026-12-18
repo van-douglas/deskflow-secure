@@ -26,11 +26,23 @@ bool readable(int fd, int timeout)
 }
 
 // Run irreversible restrictions in a dedicated child without the test harness.
-int restrictedProcess()
+int restrictedProcess(bool registerPortal = false)
 {
+  bool registrationAllowed = false;
+  std::function<void()> registration;
+  if (registerPortal) {
+    registration = [&] {
+      const int fd = socket(AF_INET, SOCK_STREAM, 0);
+      registrationAllowed = fd < 0 && errno == EPERM && prctl(PR_GET_DUMPABLE) == 1;
+      if (fd >= 0)
+        close(fd);
+    };
+  }
   int pair[2];
-  if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, pair) != 0 || !detail::confine())
+  if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, pair) != 0 || !detail::confine(nullptr, registration))
     return 1;
+  if (registerPortal && !registrationAllowed)
+    return 6;
   if (prctl(PR_GET_DUMPABLE) != 0 || prctl(PR_GET_NO_NEW_PRIVS, 0, 0, 0, 0) != 1)
     return 5;
   for (int family : {AF_INET, AF_INET6, AF_PACKET}) {
@@ -123,6 +135,7 @@ private Q_SLOTS:
   {
     QTest::addColumn<QString>("arg");
     QTest::newRow("application") << QString("--restricted-child");
+    QTest::newRow("portal-registration") << QString("--restricted-portal");
     QTest::newRow("helper") << QString("--restricted-helper");
     QTest::newRow("inherited-IP-socket") << QString("--inherited");
   }
@@ -195,6 +208,8 @@ int main(int argc, char **argv)
 {
   if (argc == 2 && !strcmp(argv[1], "--restricted-child"))
     return restrictedProcess();
+  if (argc == 2 && !strcmp(argv[1], "--restricted-portal"))
+    return restrictedProcess(true);
   if (argc == 2 && !strcmp(argv[1], "--restricted-helper"))
     _exit(restrictedBroker()); // Like the helper, exit without spawning any cleanup processes.
   if (argc == 2 && !strcmp(argv[1], "--inherited")) {

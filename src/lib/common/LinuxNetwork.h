@@ -4,13 +4,16 @@
 
 #include "LanPolicy.h"
 
+#include <functional>
+
 class QProcess;
 
 namespace deskflow::lan {
 
-// Called before creating the application or any worker threads.
+// Called before creating the application or any worker threads. Portal registration,
+// when needed, runs after network isolation and before disabling dumpability.
 bool metadataOnly(int argc, char **argv);
-bool initialize(bool core);
+bool initialize(bool core, const std::function<void()> &registerPortal = {});
 bool active();
 void configureCore(QProcess &process);
 const std::optional<Policy> &policy();

@@ -15,8 +15,10 @@
 #include "common/ExitCodes.h"
 #ifdef Q_OS_LINUX
 #include "common/LinuxNetwork.h"
+#include "common/PlatformInfo.h"
 #include "common/Settings.h"
 #include <QTimer>
+#include <gio/gio.h>
 #endif
 
 #include "deskflow/ClientApp.h"
@@ -82,9 +84,32 @@ App *createApp(const CoreArgParser &parser, EventQueue &events, const QString &p
 int main(int argc, char **argv)
 {
 #ifdef Q_OS_LINUX
-  if (!deskflow::lan::metadataOnly(argc, argv) && !deskflow::lan::initialize(true)) {
-    fputs("Deskflow requires Linux network isolation (Landlock ABI 4 and seccomp).\n", stderr);
-    return s_exitFailed;
+  // libportal uses GLib's shared session bus. Keep the registered connection
+  // alive so libportal uses the same D-Bus peer when opening a session.
+  g_autoptr(GDBusConnection) portalBus = nullptr;
+  if (!deskflow::lan::metadataOnly(argc, argv)) {
+    std::function<void()> registerPortal;
+    if (deskflow::platform::isWayland() && !deskflow::platform::isSandboxed()) {
+      registerPortal = [&portalBus] {
+        g_autoptr(GError) error = nullptr;
+        portalBus = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, &error);
+        if (portalBus) {
+          GVariantBuilder options;
+          g_variant_builder_init(&options, G_VARIANT_TYPE_VARDICT);
+          g_autoptr(GVariant) reply = g_dbus_connection_call_sync(
+              portalBus, "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop",
+              "org.freedesktop.host.portal.Registry", "Register", g_variant_new("(sa{sv})", kRevFqdnName, &options),
+              G_VARIANT_TYPE_UNIT, G_DBUS_CALL_FLAGS_NONE, 3000, nullptr, &error
+          );
+        }
+        if (error)
+          fprintf(stderr, "Could not register Deskflow with the desktop portal: %s\n", error->message);
+      };
+    }
+    if (!deskflow::lan::initialize(true, registerPortal)) {
+      fputs("Deskflow requires Linux network isolation (Landlock ABI 4 and seccomp).\n", stderr);
+      return s_exitFailed;
+    }
   }
 #endif
 #if defined(Q_OS_WIN)

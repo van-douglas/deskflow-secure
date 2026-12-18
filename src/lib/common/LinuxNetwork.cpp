@@ -163,10 +163,11 @@ namespace detail {
 // Run before Qt, GTK, or any workers start. Landlock denies TCP connect and
 // bind even on passed descriptors. seccomp restricts socket creation to local
 // IPC and route enumeration and prevents alternate io_uring socket operations.
-bool confine(const Policy *broker)
+bool confine(const Policy *broker, const std::function<void()> &registerPortal)
 {
-  if (!inheritedSocketsSafe() || prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 || prctl(PR_SET_DUMPABLE, 0) != 0 ||
-      !restrictTcp(broker))
+  const bool needsPortalRegistration = !broker && bool(registerPortal);
+  if (!inheritedSocketsSafe() || prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 ||
+      (!needsPortalRegistration && prctl(PR_SET_DUMPABLE, 0) != 0) || !restrictTcp(broker))
     return false;
 
   auto *ctx = seccomp_init(SCMP_ACT_ALLOW);
@@ -221,7 +222,14 @@ bool confine(const Policy *broker)
         ))
       return false;
   }
-  return seccomp_load(ctx) == 0;
+  if (seccomp_load(ctx) != 0)
+    return false;
+  if (needsPortalRegistration) {
+    // The portal needs to inspect /proc/<pid>/root on this connection's first call.
+    registerPortal();
+    return prctl(PR_SET_DUMPABLE, 0) == 0;
+  }
+  return true;
 }
 
 // The helper has no reason to open the certificate, pairing database, logs
@@ -391,7 +399,7 @@ bool metadataOnly(int argc, char **argv)
   return argc == 2 && (!strcmp(argv[1], "--help") || !strcmp(argv[1], "--version"));
 }
 
-bool initialize(bool core)
+bool initialize(bool core, const std::function<void()> &registerPortal)
 {
   rules = Policy::load();
   const auto inherited = qgetenv(brokerVariable);
@@ -419,7 +427,7 @@ bool initialize(bool core)
         setsockopt(channel, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout)))
       return false;
   }
-  confined = detail::confine();
+  confined = detail::confine(nullptr, registerPortal);
   return confined;
 }
 

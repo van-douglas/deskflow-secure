@@ -4,6 +4,8 @@
 
 #include "LanPolicy.h"
 
+#include <functional>
+
 namespace deskflow::lan::detail {
 
 struct Listener
@@ -22,7 +24,7 @@ struct Listener
   void close();
 };
 
-bool confine(const Policy *broker = nullptr);
+bool confine(const Policy *broker = nullptr, const std::function<void()> &registerPortal = {});
 bool restrictFiles(const QByteArray &path);
 int openSocket(const Policy &rules, unsigned index);
 bool reply(int channel, int fd);

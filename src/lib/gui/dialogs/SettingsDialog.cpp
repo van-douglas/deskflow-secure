@@ -17,9 +17,11 @@
 #include "gui/core/NetworkMonitor.h"
 #include "gui/widgets/SettingsDialogButtonBox.h"
 
+#include "net/PeerTrust.h"
 #include <QComboBox>
 #include <QDir>
 #include <QFileDialog>
+#include <QInputDialog>
 #include <QMessageBox>
 
 using namespace deskflow::gui;
@@ -48,8 +50,6 @@ SettingsDialog::SettingsDialog(QWidget *parent, const ServerConfig &serverConfig
 
   ui->btnClearAllSettings->setIcon(QIcon::fromTheme(QStringLiteral("edit-clear-all")));
 
-  ui->comboTlsKeyLength->setItemIcon(0, QIcon::fromTheme(QStringLiteral("security-medium")));
-  ui->comboTlsKeyLength->setItemIcon(1, QIcon::fromTheme(QIcon::ThemeIcon::SecurityHigh));
   ui->lblTlsCertInfo->setFixedSize(28, 28);
 
   ui->rbIconMono->setIcon(QIcon::fromTheme(QStringLiteral("%1-symbolic").arg(kRevFqdnName)));
@@ -104,11 +104,10 @@ void SettingsDialog::initConnections() const
   connect(ui->cbRunEnterCommand, &QCheckBox::toggled, ui->lineCommandEnter, &QLineEdit::setEnabled);
   connect(ui->cbRunExitCommand, &QCheckBox::toggled, ui->lineCommandExit, &QLineEdit::setEnabled);
 
-  connect(ui->groupSecurity, &QGroupBox::toggled, this, &SettingsDialog::updateTlsControlsEnabled);
   connect(ui->groupService, &QGroupBox::toggled, this, &SettingsDialog::updateControls);
   connect(ui->btnClearAllSettings, &QPushButton::clicked, this, &SettingsDialog::resetAllSettings);
+  connect(ui->btnRevoke, &QPushButton::clicked, this, &SettingsDialog::revokePeer);
   connect(ui->btnTlsRegenCert, &QPushButton::clicked, this, &SettingsDialog::regenCertificates);
-  connect(ui->comboTlsKeyLength, &QComboBox::currentIndexChanged, this, &SettingsDialog::updateRequestedKeySize);
   connect(ui->btnTlsCertPath, &QPushButton::clicked, this, &SettingsDialog::browseCertificatePath);
   connect(ui->btnBrowseLog, &QPushButton::clicked, this, &SettingsDialog::browseLogPath);
   connect(ui->groupLogToFile, &QGroupBox::toggled, this, &SettingsDialog::setLogToFile);
@@ -123,7 +122,6 @@ void SettingsDialog::initConnections() const
   connect(ui->sbPort, &QSpinBox::valueChanged, this, &SettingsDialog::setButtonBoxEnabledButtons);
   connect(ui->comboLogLevel, &QComboBox::currentIndexChanged, this, &SettingsDialog::setButtonBoxEnabledButtons);
   connect(ui->comboInterface, &QComboBox::currentIndexChanged, this, &SettingsDialog::setButtonBoxEnabledButtons);
-  connect(ui->comboTlsKeyLength, &QComboBox::currentIndexChanged, this, &SettingsDialog::setButtonBoxEnabledButtons);
   connect(ui->comboLanguage, &QComboBox::currentIndexChanged, this, &SettingsDialog::setButtonBoxEnabledButtons);
   connect(ui->rbAutoHide, &QRadioButton::toggled, this, &SettingsDialog::setButtonBoxEnabledButtons);
   connect(ui->cbPreventSleep, &QCheckBox::toggled, this, &SettingsDialog::setButtonBoxEnabledButtons);
@@ -132,10 +130,8 @@ void SettingsDialog::initConnections() const
   connect(ui->cbAutoUpdate, &QCheckBox::toggled, this, &SettingsDialog::setButtonBoxEnabledButtons);
   connect(ui->cbGuiDebug, &QCheckBox::toggled, this, &SettingsDialog::setButtonBoxEnabledButtons);
   connect(ui->cbShowVersion, &QCheckBox::toggled, this, &SettingsDialog::setButtonBoxEnabledButtons);
-  connect(ui->cbRequireClientCert, &QCheckBox::toggled, this, &SettingsDialog::setButtonBoxEnabledButtons);
   connect(ui->groupLogToFile, &QGroupBox::toggled, this, &SettingsDialog::setButtonBoxEnabledButtons);
   connect(ui->groupService, &QGroupBox::toggled, this, &SettingsDialog::setButtonBoxEnabledButtons);
-  connect(ui->groupSecurity, &QGroupBox::toggled, this, &SettingsDialog::setButtonBoxEnabledButtons);
   connect(ui->lineLogFilename, &QLineEdit::textChanged, this, &SettingsDialog::setButtonBoxEnabledButtons);
   connect(ui->lineTlsCertPath, &QLineEdit::textChanged, this, &SettingsDialog::setButtonBoxEnabledButtons);
   connect(ui->cbRunEnterCommand, &QCheckBox::toggled, this, &SettingsDialog::setButtonBoxEnabledButtons);
@@ -147,11 +143,53 @@ void SettingsDialog::initConnections() const
 
 void SettingsDialog::regenCertificates()
 {
-  if (TlsUtility::generateCertificate()) {
-    QMessageBox::information(this, tr("TLS Certificate Regenerated"), tr("TLS certificate regenerated successfully."));
-    const auto certificate = Settings::value(Settings::Security::Certificate).toString();
-    updateKeyLengthOnFile(certificate);
+  if (ui->lineTlsCertPath->text() != Settings::value(Settings::Security::Certificate).toString()) {
+    QMessageBox::warning(this, tr("Certificate"), tr("Save the new certificate path before regenerating."));
+    return;
   }
+  if (QMessageBox::question(
+          this, tr("Replace identity"),
+          tr("Replace this certificate now? Other machines must forget this identity and pair again."),
+          QMessageBox::Yes | QMessageBox::No, QMessageBox::No
+      ) != QMessageBox::Yes) {
+    return;
+  }
+  if (!TlsUtility::generateCertificate()) {
+    QMessageBox::warning(
+        this, tr("Certificate"), tr("Check the certificate path and unlock the system credential store.")
+    );
+    return;
+  }
+  updateCertificateStatus(ui->lineTlsCertPath->text());
+  Q_EMIT identityChanged();
+}
+
+void SettingsDialog::revokePeer()
+{
+  const bool client = Settings::value(Settings::Core::CoreMode) == Settings::CoreMode::Client;
+  const auto path = (client ? Settings::tlsTrustedServersDb() : Settings::tlsTrustedClientsDb()) + ".paired.json";
+  deskflow::PeerTrust db;
+  if (!db.load(path) || db.peers().isEmpty()) {
+    QMessageBox::information(this, tr("Pairing"), tr("No readable pairings for the current mode."));
+    return;
+  }
+  QStringList labels;
+  for (auto i = db.peers().cbegin(); i != db.peers().cend(); ++i) {
+    labels << QString::fromStdString(i->identity) + " (" + i.key().left(12) + ")";
+  }
+  const auto label = QInputDialog::getItem(
+      this, tr("Forget a machine"), tr("Revoke access immediately and restart active connections"), labels, 0, false
+  );
+  const auto index = labels.indexOf(label);
+  if (index < 0) {
+    return;
+  }
+  const auto key = db.peers().keys().at(index);
+  if (!db.load(path) || !db.revoke(key) || !db.save(path)) {
+    QMessageBox::warning(this, tr("Pairing"), tr("Could not revoke access."));
+    return;
+  }
+  Q_EMIT identityChanged();
 }
 
 void SettingsDialog::browseCertificatePath()
@@ -165,7 +203,7 @@ void SettingsDialog::browseCertificatePath()
     ui->lineTlsCertPath->setText(fileName);
 
     if (QFile(fileName).exists()) {
-      updateKeyLengthOnFile(fileName);
+      updateCertificateStatus(fileName);
     } else {
       qDebug("no tls certificate file at: %s", qUtf8Printable(fileName));
     }
@@ -230,11 +268,8 @@ void SettingsDialog::accept()
   Settings::setValue(Settings::Gui::AutoUpdateCheck, ui->cbAutoUpdate->isChecked());
   Settings::setValue(Settings::Core::PreventSleep, ui->cbPreventSleep->isChecked());
   Settings::setValue(Settings::Security::Certificate, ui->lineTlsCertPath->text());
-  Settings::setValue(Settings::Security::KeySize, ui->comboTlsKeyLength->currentText().toInt());
-  Settings::setValue(Settings::Security::TlsEnabled, ui->groupSecurity->isChecked());
   Settings::setValue(Settings::Gui::CloseToTray, ui->rbCloseToTray->isChecked());
   Settings::setValue(Settings::Gui::SymbolicTrayIcon, ui->rbIconMono->isChecked());
-  Settings::setValue(Settings::Security::CheckPeers, ui->cbRequireClientCert->isChecked());
   Settings::setValue(Settings::Core::Language, I18N::nativeTo639Name(ui->comboLanguage->currentText()));
   Settings::setValue(Settings::Log::GuiDebug, ui->cbGuiDebug->isChecked());
   Settings::setValue(Settings::Gui::ShowVersionInTitle, ui->cbShowVersion->isChecked());
@@ -310,56 +345,20 @@ void SettingsDialog::loadFromConfig()
 void SettingsDialog::updateTlsControls()
 {
   const auto certificate = Settings::value(Settings::Security::Certificate).toString();
-  if (QFile(certificate).exists()) {
-    updateKeyLengthOnFile(certificate);
-  }
-
-  ui->comboTlsKeyLength->setCurrentText(Settings::value(Settings::Security::KeySize).toString());
-
+  updateCertificateStatus(certificate);
   ui->lineTlsCertPath->setText(certificate);
-  ui->cbRequireClientCert->setChecked(Settings::value(Settings::Security::CheckPeers).toBool());
-  ui->groupSecurity->setChecked(TlsUtility::isEnabled());
 
   ui->groupSecurity->setEnabled(Settings::isWritable());
-
-  updateTlsControlsEnabled();
 }
 
-void SettingsDialog::updateTlsControlsEnabled()
+void SettingsDialog::updateCertificateStatus(const QString &path)
 {
-  const auto writable = Settings::isWritable();
-  const auto tlsChecked = ui->groupSecurity->isChecked();
-
-  auto enabled = writable && tlsChecked;
-  ui->lblTlsKeyLength->setEnabled(enabled);
-  ui->comboTlsKeyLength->setEnabled(enabled);
-  ui->lblTlsCert->setEnabled(enabled);
-  ui->widgetTlsCert->setEnabled(enabled);
-  ui->btnTlsRegenCert->setEnabled(enabled);
-  ui->cbRequireClientCert->setEnabled(enabled && !isClientMode());
-}
-
-bool SettingsDialog::isClientMode() const
-{
-  return Settings::value(Settings::Core::CoreMode) == Settings::CoreMode::Client;
-}
-
-void SettingsDialog::updateKeyLengthOnFile(const QString &path)
-{
-  if (!QFile(path).exists()) {
-    qCritical("tls certificate file not found: %s", qUtf8Printable(path));
-    return;
-  }
-
-  auto length = TlsUtility::getCertKeyLength(path);
-  auto labelIcon = QPixmap(QIcon::fromTheme(QIcon::ThemeIcon::SecurityLow).pixmap(24, 24));
-  if (length == 2048)
-    labelIcon = QPixmap(QIcon::fromTheme(QStringLiteral("security-medium")).pixmap(24, 24));
-  if (length == 4096)
-    labelIcon = QPixmap(QIcon::fromTheme(QIcon::ThemeIcon::SecurityHigh).pixmap(24, 24));
-
-  ui->lblTlsCertInfo->setPixmap(labelIcon);
-  ui->lblTlsCertInfo->setToolTip(QStringLiteral("Key length: %1 bits").arg(QString::number(length)));
+  const bool valid = TlsUtility::isCertValid(path);
+  const auto icon = valid ? QIcon::ThemeIcon::SecurityHigh : QIcon::ThemeIcon::SecurityLow;
+  ui->lblTlsCertInfo->setPixmap(QIcon::fromTheme(icon).pixmap(24, 24));
+  ui->lblTlsCertInfo->setToolTip(
+      valid ? tr("Valid Ed25519 certificate") : tr("Missing, invalid or expired certificate")
+  );
 }
 
 void SettingsDialog::updateControls()
@@ -383,7 +382,6 @@ void SettingsDialog::updateControls()
   ui->cbAutoUpdate->setEnabled(writable);
   ui->cbPreventSleep->setEnabled(writable);
   ui->lineTlsCertPath->setEnabled(writable);
-  ui->comboTlsKeyLength->setEnabled(writable);
   ui->rbCloseToTray->setEnabled(writable);
   ui->rbExitOnClose->setEnabled(writable);
   ui->cbRunEnterCommand->setEnabled(writable);
@@ -403,13 +401,6 @@ void SettingsDialog::updateControls()
   ui->widgetLogFilename->setEnabled(writable && logToFile);
 
   updateTlsControls();
-}
-
-void SettingsDialog::updateRequestedKeySize() const
-{
-  if (ui->comboTlsKeyLength->currentText() == Settings::value(Settings::Security::KeySize).toString())
-    return;
-  Settings::setValue(Settings::Security::KeySize, ui->comboTlsKeyLength->currentText());
 }
 
 void SettingsDialog::logLevelChanged()
@@ -437,9 +428,6 @@ bool SettingsDialog::isModified() const
       (ui->rbIconMono->isChecked() != Settings::value(Settings::Gui::SymbolicTrayIcon).toBool()) ||
       (ui->groupService->isChecked() != (processMode == Settings::ProcessMode::Service)) ||
       (ui->lineTlsCertPath->text() != Settings::value(Settings::Security::Certificate).toString()) ||
-      (ui->comboTlsKeyLength->currentText() != Settings::value(Settings::Security::KeySize).toString()) ||
-      (ui->groupSecurity->isChecked() != Settings::value(Settings::Security::TlsEnabled).toBool()) ||
-      (ui->cbRequireClientCert->isChecked() != Settings::value(Settings::Security::CheckPeers).toBool()) ||
       (ui->cbRunEnterCommand->isChecked() != Settings::value(Settings::Core::EnableEnterCommand).toBool()) ||
       (ui->cbRunExitCommand->isChecked() != Settings::value(Settings::Core::EnableExitCommand).toBool()) ||
       (ui->lineCommandEnter->text() != Settings::value(Settings::Core::ComputerEnterCommand).toString()) ||
@@ -473,9 +461,6 @@ bool SettingsDialog::isDefault() const
       (ui->groupService->isChecked() == (processMode == Settings::ProcessMode::Service)) &&
       (ui->comboInterface->currentIndex() == 0) &&
       (ui->lineTlsCertPath->text() == Settings::defaultValue(Settings::Security::Certificate).toString()) &&
-      (ui->comboTlsKeyLength->currentText() == Settings::defaultValue(Settings::Security::KeySize).toString()) &&
-      (ui->groupSecurity->isChecked() == Settings::defaultValue(Settings::Security::TlsEnabled).toBool()) &&
-      (ui->cbRequireClientCert->isChecked() == Settings::defaultValue(Settings::Security::CheckPeers).toBool()) &&
       (ui->lineCommandEnter->text() == Settings::defaultValue(Settings::Core::ComputerEnterCommand).toString()) &&
       (ui->lineCommandExit->text() == Settings::defaultValue(Settings::Core::ComputerExitCommand).toString()) &&
       (ui->cbRunEnterCommand->isChecked() == Settings::defaultValue(Settings::Core::EnableEnterCommand).toBool()) &&

@@ -6,6 +6,8 @@
  */
 
 #include "deskflow/IClipboard.h"
+#include "base/SensitiveData.h"
+#include <QScopeGuard>
 
 #include "base/Log.h"
 
@@ -61,7 +63,9 @@ void IClipboard::unmarshall(IClipboard *clipboard, const std::string_view &data,
       // or server supports more clipboard formats than the other
       // then one of them will get a format >= TotalFormats here.
       if (format < static_cast<uint32_t>(Format::TotalFormats)) {
-        clipboard->add(static_cast<Format>(format), std::string(index, size));
+        std::string item(index, size);
+        clipboard->add(static_cast<Format>(format), item);
+        deskflow::wipeString(item);
       }
       index += size;
     }
@@ -86,6 +90,11 @@ std::string IClipboard::marshall(const IClipboard *clipboard)
   static const auto totalClipboardFormats = static_cast<int>(Format::TotalFormats);
   std::vector<std::string> formatData;
   formatData.resize(totalClipboardFormats);
+  const auto wipe = qScopeGuard([&] {
+    for (auto &item : formatData) {
+      deskflow::wipeString(item);
+    }
+  });
   // FIXME -- use current time
   if (clipboard->open(0)) {
 
@@ -138,7 +147,9 @@ bool IClipboard::copy(IClipboard *dst, const IClipboard *src, Time time)
         for (int32_t format = 0; format != static_cast<int>(Format::TotalFormats); ++format) {
           auto eFormat = (IClipboard::Format)format;
           if (src->has(eFormat)) {
-            dst->add(eFormat, src->get(eFormat));
+            auto item = src->get(eFormat);
+            dst->add(eFormat, item);
+            deskflow::wipeString(item);
           }
         }
         success = true;

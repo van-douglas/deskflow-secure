@@ -5,13 +5,15 @@
  */
 
 #include "deskflow/Chunk.h"
+#include "base/SensitiveData.h"
 
-Chunk::Chunk(size_t size) : m_chunk{new char[size]}
+Chunk::Chunk(size_t size) : m_chunk{new char[size]}, m_capacity(size)
 {
   memset(m_chunk, 0, size);
 }
 
 Chunk::~Chunk()
 {
+  deskflow::wipeBytes(m_chunk, m_capacity);
   delete[] m_chunk;
 }

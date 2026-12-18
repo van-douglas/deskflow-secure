@@ -158,12 +158,12 @@ public:
     // do nothing
   }
 
-  IDataSocket *create(IArchNetwork::AddressFamily, SecurityLevel) const override
+  IDataSocket *create(IArchNetwork::AddressFamily) const override
   {
     return nullptr;
   }
 
-  IListenSocket *createListen(IArchNetwork::AddressFamily, SecurityLevel) const override
+  IListenSocket *createListen(IArchNetwork::AddressFamily) const override
   {
     *m_listenSocket = new FakeListenSocket(m_socketEventTarget);
     return *m_listenSocket;
@@ -187,9 +187,7 @@ void ClientListenerTests::destructor_pendingSocket_removesSocketHandlers()
   int socketEventTarget = 0;
   IListenSocket *listenSocket = nullptr;
   auto socketFactory = std::make_unique<FakeSocketFactory>(&socketEventTarget, &listenSocket);
-  auto listener = std::make_unique<ClientListener>(
-      NetworkAddress(24800), std::move(socketFactory), &events, SecurityLevel::Encrypted
-  );
+  auto listener = std::make_unique<ClientListener>(NetworkAddress(24800), std::move(socketFactory), &events);
   events.dispatchEvent(Event(EventTypes::ListenSocketConnecting, listenSocket->getEventTarget()));
 
   listener.reset();

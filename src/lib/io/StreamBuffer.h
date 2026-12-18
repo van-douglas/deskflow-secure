@@ -19,7 +19,10 @@ class StreamBuffer
 {
 public:
   StreamBuffer() = default;
-  ~StreamBuffer() = default;
+  ~StreamBuffer()
+  {
+    pop(m_size);
+  }
 
   //! @name manipulators
   //@{

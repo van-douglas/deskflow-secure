@@ -281,6 +281,14 @@ bool PortalClipboard::readSelectionIntoCache(
   if (!cache || !session || !mimeTypes || !mimeTypes[0])
     return false;
 
+  if (g_strv_contains(mimeTypes, "x-kde-passwordManagerHint") ||
+      g_strv_contains(mimeTypes, "application/x-kde-passwordManagerHint")) {
+    cache->open(0);
+    cache->empty();
+    cache->close();
+    return false;
+  }
+
   if (!pickSupportedMime(mimeTypes)) {
     LOG_DEBUG("clipboard no supported mime types: %s", formatMimeTypes(mimeTypes).constData());
     return false;

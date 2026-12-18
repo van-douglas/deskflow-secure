@@ -22,14 +22,8 @@ public:
   ~TCPSocketFactory() override = default;
 
   // ISocketFactory overrides
-  IDataSocket *create(
-      IArchNetwork::AddressFamily family = IArchNetwork::AddressFamily::INet,
-      SecurityLevel securityLevel = SecurityLevel::PlainText
-  ) const override;
-  IListenSocket *createListen(
-      IArchNetwork::AddressFamily family = IArchNetwork::AddressFamily::INet,
-      SecurityLevel securityLevel = SecurityLevel::PlainText
-  ) const override;
+  IDataSocket *create(IArchNetwork::AddressFamily family = IArchNetwork::AddressFamily::INet) const override;
+  IListenSocket *createListen(IArchNetwork::AddressFamily family = IArchNetwork::AddressFamily::INet) const override;
 
 private:
   IEventQueue *m_events;

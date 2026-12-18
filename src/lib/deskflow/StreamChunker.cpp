@@ -5,6 +5,8 @@
  */
 
 #include "deskflow/StreamChunker.h"
+#include "base/SensitiveData.h"
+#include <QScopeGuard>
 
 #include "base/Event.h"
 #include "base/IEventQueue.h"
@@ -34,6 +36,7 @@ void StreamChunker::sendClipboard(
     }
 
     std::string chunk(data.substr(sentLength, chunkSize).data(), chunkSize);
+    const auto wipe = qScopeGuard([&] { deskflow::wipeString(chunk); });
     ClipboardChunk *dataChunk = ClipboardChunk::data(id, sequence, chunk);
 
     events->addEvent(Event(EventTypes::ClipboardSending, eventTarget, dataChunk));

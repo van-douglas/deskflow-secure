@@ -6,6 +6,7 @@
 
 #include "platform/EiClipboard.h"
 #include "base/Log.h"
+#include "base/SensitiveData.h"
 
 namespace deskflow {
 
@@ -14,6 +15,13 @@ EiClipboard::EiClipboard(ClipboardID id) : m_id(id)
   open(0);
   empty();
   close();
+}
+
+EiClipboard::~EiClipboard()
+{
+  for (auto &item : m_data) {
+    deskflow::wipeString(item);
+  }
 }
 
 bool EiClipboard::empty()
@@ -26,7 +34,7 @@ bool EiClipboard::empty()
 
   // Clear all data
   for (int32_t index = 0; index < static_cast<int>(Format::TotalFormats); ++index) {
-    m_data[index] = "";
+    deskflow::wipeString(m_data[index]);
     m_added[index] = false;
   }
 
@@ -53,6 +61,7 @@ void EiClipboard::add(Format format, const std::string &data)
   }
 
   const auto formatID = static_cast<int>(format);
+  deskflow::wipeString(m_data[formatID]);
   m_data[formatID] = data;
   m_added[formatID] = true;
 }

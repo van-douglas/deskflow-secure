@@ -186,25 +186,11 @@ void showFirstConnectedMessage(QWidget *parent)
 
 bool showNewClientPrompt(QWidget *parent, const QString &clientName)
 {
-  if (Settings::value(Settings::Security::TlsEnabled).toBool() &&
-      Settings::value(Settings::Security::CheckPeers).toBool()) {
-    // When peer auth is enabled you will be prompted to allow the connection before seeing this dialog.
-    // This is why we do not show a dialog with an option to ignore the new client
-    QMessageBox::information(
-        parent, QObject::tr("%1 - New Client").arg(kAppName),
-        QObject::tr(
-            "A new client called '%1' has been accepted. You'll need to add it to your server's computer layout."
-        )
-            .arg(clientName)
-    );
-    return true;
-  }
-  QMessageBox message(parent);
-  message.addButton(QObject::tr("Ignore"), QMessageBox::RejectRole);
-  message.addButton(QObject::tr("Add client"), QMessageBox::AcceptRole);
-  message.setText(QObject::tr("A new client called '%1' wants to connect").arg(clientName));
-  message.exec();
-  return message.buttonRole(message.clickedButton()) == QMessageBox::AcceptRole;
+  QMessageBox::information(
+      parent, QObject::tr("%1 - New Client").arg(kAppName),
+      QObject::tr("Add the paired client '%1' to your server's computer layout.").arg(clientName.toHtmlEscaped())
+  );
+  return true;
 }
 
 bool showUpdateCheckOption(QWidget *parent)

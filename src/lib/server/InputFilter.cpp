@@ -689,7 +689,6 @@ bool InputFilter::Rule::handleEvent(const Event &event)
 
   // perform actions
   for (auto action : *actions) {
-    LOG_VERBOSE("hotkey: %s", action->format().c_str());
     action->perform(event);
   }
 

@@ -96,10 +96,7 @@ public:
   };
   struct Security
   {
-    inline static const auto CheckPeers = QStringLiteral("security/checkPeerFingerprints");
     inline static const auto Certificate = QStringLiteral("security/certificate");
-    inline static const auto KeySize = QStringLiteral("security/keySize");
-    inline static const auto TlsEnabled = QStringLiteral("security/tlsEnabled");
   };
   struct Server
   {
@@ -317,9 +314,6 @@ private:
     , Gui::ShowVersionInTitle
     , Gui::IgnoreMissingKeyboardLayouts
     , Security::Certificate
-    , Security::CheckPeers
-    , Security::KeySize
-    , Security::TlsEnabled
     , Server::ClipboardSize
     , Server::DefaultLockToComputerState
     , Server::DisableLockToComputer
@@ -365,6 +359,7 @@ private:
     , Server::ExternalConfig
     , Server::RelativeMouseMoves
     , Server::XdpClipboardRetried
+    , Server::EnableClipboard
   };
 
   // When checking the default values this list contains the ones that default to true.
@@ -374,9 +369,6 @@ private:
     , Gui::CloseReminder
     , Gui::LogExpanded
     , Gui::SymbolicTrayIcon
-    , Security::TlsEnabled
-    , Security::CheckPeers
-    , Server::EnableClipboard
     , Server::Win32KeepForeground
   };
 

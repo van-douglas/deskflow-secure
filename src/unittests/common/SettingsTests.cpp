@@ -38,6 +38,7 @@ void SettingsTests::settingsPath()
 
 void SettingsTests::tlsDir()
 {
+  QCOMPARE(Settings::defaultValue(Settings::Server::EnableClipboard).toBool(), false);
   QVERIFY(Settings::tlsDir().endsWith(m_expectedTlsDir));
 }
 

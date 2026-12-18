@@ -204,8 +204,10 @@ void ClientProxy1_0::handleFlatline()
 
 bool ClientProxy1_0::getClipboard(ClipboardID id, IClipboard *clipboard) const
 {
-  Clipboard::copy(clipboard, &m_clipboard[id].m_clipboard);
-  return true;
+  auto &received = m_clipboard[id].m_clipboard;
+  const bool copied = Clipboard::copy(clipboard, &received);
+  received.clear();
+  return copied;
 }
 
 void ClientProxy1_0::getShape(int32_t &x, int32_t &y, int32_t &w, int32_t &h) const
@@ -225,8 +227,7 @@ void ClientProxy1_0::getCursorPos(int32_t &x, int32_t &y) const
 
 void ClientProxy1_0::enter(int32_t xAbs, int32_t yAbs, uint32_t seqNum, KeyModifierMask mask, bool)
 {
-  LOG_VERBOSE("send enter to \"%s\", %d,%d %d %04x", getName().c_str(), xAbs, yAbs, seqNum, mask);
-  ProtocolUtil::writef(getStream(), kMsgCEnter, xAbs, yAbs, seqNum, mask);
+  ProtocolUtil::writef(getStream(), kMsgCEnter, xAbs, yAbs, seqNum, getStream()->peerPermissions().keyboard ? mask : 0);
 }
 
 bool ClientProxy1_0::leave()
@@ -245,6 +246,9 @@ void ClientProxy1_0::setClipboard(ClipboardID id, const IClipboard *clipboard)
 
 void ClientProxy1_0::grabClipboard(ClipboardID id)
 {
+  if (!getStream()->peerPermissions().clipboard) {
+    return;
+  }
   LOG_DEBUG("send grab clipboard %d to \"%s\"", id, getName().c_str());
   ProtocolUtil::writef(getStream(), kMsgCClipboard, id, 0);
 
@@ -259,20 +263,23 @@ void ClientProxy1_0::setClipboardDirty(ClipboardID id, bool dirty)
 
 void ClientProxy1_0::keyDown(KeyID key, KeyModifierMask mask, KeyButton, const std::string &)
 {
-  LOG_VERBOSE("send key down to \"%s\" id=%d, mask=0x%04x", getName().c_str(), key, mask);
-  ProtocolUtil::writef(getStream(), kMsgDKeyDown1_0, key, mask);
+  if (getStream()->peerPermissions().keyboard) {
+    ProtocolUtil::writef(getStream(), kMsgDKeyDown1_0, key, mask);
+  }
 }
 
 void ClientProxy1_0::keyRepeat(KeyID key, KeyModifierMask mask, int32_t count, KeyButton, const std::string &)
 {
-  LOG_VERBOSE("send key repeat to \"%s\" id=%d, mask=0x%04x, count=%d", getName().c_str(), key, mask, count);
-  ProtocolUtil::writef(getStream(), kMsgDKeyRepeat1_0, key, mask, count);
+  if (getStream()->peerPermissions().keyboard) {
+    ProtocolUtil::writef(getStream(), kMsgDKeyRepeat1_0, key, mask, count);
+  }
 }
 
 void ClientProxy1_0::keyUp(KeyID key, KeyModifierMask mask, KeyButton)
 {
-  LOG_VERBOSE("send key up to \"%s\" id=%d, mask=0x%04x", getName().c_str(), key, mask);
-  ProtocolUtil::writef(getStream(), kMsgDKeyUp1_0, key, mask);
+  if (getStream()->peerPermissions().keyboard) {
+    ProtocolUtil::writef(getStream(), kMsgDKeyUp1_0, key, mask);
+  }
 }
 
 void ClientProxy1_0::mouseDown(ButtonID button)
@@ -355,7 +362,15 @@ void ClientProxy1_0::setOptions(const OptionsList &options)
     return;
   }
 
-  ProtocolUtil::writef(getStream(), kMsgDSetOptions, &options);
+  auto allowed = options;
+  if (!getStream()->peerPermissions().clipboard) {
+    for (size_t i = 0; i < allowed.size(); i += 2) {
+      if (allowed[i] == kOptionClipboardSharing) {
+        allowed[i + 1] = 0;
+      }
+    }
+  }
+  ProtocolUtil::writef(getStream(), kMsgDSetOptions, &allowed);
 
   // check options
   for (uint32_t i = 0, n = (uint32_t)options.size(); i < n; i += 2) {
@@ -430,6 +445,9 @@ bool ClientProxy1_0::recvGrabClipboard()
     return false;
   }
 
+  if (!getStream()->peerPermissions().clipboard) {
+    return true;
+  }
   // notify
   auto *info = new ClipboardInfo;
   info->m_id = id;

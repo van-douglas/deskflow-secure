@@ -1,5 +1,7 @@
 # Deskflow security findings
 
+**Follow-up hardening.** See the [transport and input privacy report](transport-hardening.md) and the **Transport** sheet in the [workbook](audit-findings.xlsx) for DF-19 through DF-26, including the new pairing requirements.
+
 **Historical evidence.** The locations, descriptions and patch recommendations below refer to the audited commit. Read the [remediation report](remediation.md) for current status, platform limitations and verification by finding ID.
 
 Audited commit `42cb8af242ef9f0b4b64e58a9fba1fd8f07fc7be` on 2026-12-17. See the [audit scope](README.md) and the [Excel workbook](audit-findings.xlsx) for the scanner alert and dependency inventories.

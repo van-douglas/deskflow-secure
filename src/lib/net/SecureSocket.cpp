@@ -14,9 +14,11 @@
 #include "common/Settings.h"
 #include "deskflow/ipc/CoreIpc.h"
 #include "mt/Lock.h"
-#include "net/FingerprintDatabase.h"
+#include "net/NetworkAddress.h"
+#include "net/PeerTrust.h"
 #include "net/TCPSocket.h"
 #include "net/TSocketMultiplexerMethodJob.h"
+#include <QScopeGuard>
 #include <net/SslLogger.h>
 
 #include <cstdlib>
@@ -31,34 +33,22 @@
 //
 static const std::size_t s_maxInputBufferSize = 1024 * 1024;
 
-static const float s_retryDelay = 0.01f;
-
 struct Ssl
 {
   SSL_CTX *m_context = nullptr;
   SSL *m_ssl = nullptr;
 };
 
-static int verifyIgnoreCertCallback(X509_STORE_CTX *, void *)
-{
-  return 1;
-}
-
 SecureSocket::SecureSocket(
-    IEventQueue *events, SocketMultiplexer *socketMultiplexer, IArchNetwork::AddressFamily family,
-    SecurityLevel securityLevel
+    IEventQueue *events, SocketMultiplexer *socketMultiplexer, IArchNetwork::AddressFamily family
 )
-    : TCPSocket(events, socketMultiplexer, family),
-      m_securityLevel{securityLevel}
+    : TCPSocket(events, socketMultiplexer, family)
 {
   // do nothing
 }
 
-SecureSocket::SecureSocket(
-    IEventQueue *events, SocketMultiplexer *socketMultiplexer, ArchSocket socket, SecurityLevel securityLevel
-)
-    : TCPSocket(events, socketMultiplexer, socket),
-      m_securityLevel{securityLevel}
+SecureSocket::SecureSocket(IEventQueue *events, SocketMultiplexer *socketMultiplexer, ArchSocket socket)
+    : TCPSocket(events, socketMultiplexer, socket)
 {
   // do nothing
 }
@@ -66,7 +56,7 @@ SecureSocket::SecureSocket(
 SecureSocket::~SecureSocket()
 {
   freeSSL();
-  free(m_writeStaticBuffer);
+  OPENSSL_clear_free(m_writeStaticBuffer, m_writeStaticBufferSize);
 }
 
 void SecureSocket::close()
@@ -80,6 +70,7 @@ void SecureSocket::connect(const NetworkAddress &addr)
   getEvents()->addHandler(EventTypes::DataSocketConnected, getEventTarget(), [this](const auto &e) {
     handleTCPConnected(e);
   });
+  m_endpoint = QStringLiteral("[%1]:%2").arg(QString::fromStdString(addr.getHostname()).toLower()).arg(addr.getPort());
   TCPSocket::connect(addr);
 }
 
@@ -118,7 +109,8 @@ void SecureSocket::secureAccept()
 TCPSocket::JobResult SecureSocket::doRead()
 {
   using enum JobResult;
-  static uint8_t buffer[4096];
+  uint8_t buffer[4096];
+  const auto wipe = qScopeGuard([&] { OPENSSL_cleanse(buffer, sizeof(buffer)); });
   static const auto bufferSize = std::size(buffer);
   memset(buffer, 0, bufferSize);
   int bytesRead = 0;
@@ -187,7 +179,13 @@ TCPSocket::JobResult SecureSocket::doWrite()
     bufferSize = m_outputBuffer.getSize();
     if (bufferSize != 0) {
       if (bufferSize > m_writeStaticBufferSize) {
-        m_writeStaticBuffer = realloc(m_writeStaticBuffer, bufferSize);
+        auto *replacement = OPENSSL_malloc(bufferSize);
+        if (!replacement) {
+          disconnect();
+          return Break;
+        }
+        OPENSSL_clear_free(m_writeStaticBuffer, m_writeStaticBufferSize);
+        m_writeStaticBuffer = replacement;
         m_writeStaticBufferSize = bufferSize;
       }
       memcpy(m_writeStaticBuffer, m_outputBuffer.peek(bufferSize), bufferSize);
@@ -201,6 +199,7 @@ TCPSocket::JobResult SecureSocket::doWrite()
   if (isSecureReady()) {
     status = secureWrite(m_writeStaticBuffer, bufferSize, bytesWrote);
     if (status > 0) {
+      OPENSSL_cleanse(m_writeStaticBuffer, bufferSize);
       m_writeRetry = false;
     } else if (status < 0) {
       return Break;
@@ -294,6 +293,9 @@ bool SecureSocket::loadCertificate(const QString &filename)
 {
   std::scoped_lock ssl_lock{ssl_mutex_};
 
+  if (m_ssl->m_context && SSL_CTX_get0_privatekey(m_ssl->m_context)) {
+    return true;
+  }
   if (filename.isEmpty()) {
     SslLogger::logError("tls certificate is not specified");
     return false;
@@ -320,54 +322,22 @@ bool SecureSocket::loadCertificate(const QString &filename)
 
 void SecureSocket::initContext(bool server)
 {
-  SSL_library_init();
-
-  const SSL_METHOD *method;
-
-  // load & register all cryptos, etc.
-  OpenSSL_add_all_algorithms();
-
-  // load all error messages
-  SSL_load_error_strings();
   SslLogger::logSecureLibInfo();
-
-  if (server) {
-    method = SSLv23_server_method();
-  } else {
-    method = SSLv23_client_method();
+  auto *context = SSL_CTX_new(server ? TLS_server_method() : TLS_client_method());
+  if (!deskflow::configureTls(context)) {
+    SSL_CTX_free(context);
+    SslLogger::logError("TLS 1.3 with Ed25519 and X25519MLKEM768 unavailable");
+    return;
   }
-
-  // create new context from method
-  const auto *m = const_cast<SSL_METHOD *>(method);
-  m_ssl->m_context = SSL_CTX_new(m);
-
-  // Prevent the usage of of all version prior to TLSv1.2 as they are known to
-  // be vulnerable
-  SSL_CTX_set_options(
-      m_ssl->m_context,
-      SSL_OP_NO_SSLv2 | SSL_OP_NO_SSLv3 | SSL_OP_NO_TLSv1 | SSL_OP_NO_TLSv1_1 | SSL_OP_IGNORE_UNEXPECTED_EOF
-  );
-
-  if (m_ssl->m_context == nullptr) {
-    SslLogger::logError();
-  }
-
-  if (m_securityLevel == SecurityLevel::PeerAuth) {
-    // We want to ask for peer certificate, but not verify it. If we don't ask for peer
-    // certificate, e.g. client won't send it.
-    SSL_CTX_set_verify(m_ssl->m_context, SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT, nullptr);
-    SSL_CTX_set_cert_verify_callback(m_ssl->m_context, verifyIgnoreCertCallback, nullptr);
-  }
+  m_ssl->m_context = context;
 }
 
-void SecureSocket::createSSL()
+bool SecureSocket::createSSL()
 {
-  // I assume just one instance is needed
-  // get new SSL state with context
-  if (m_ssl->m_ssl == nullptr) {
-    assert(m_ssl->m_context != nullptr);
+  if (!m_ssl->m_ssl && m_ssl->m_context) {
     m_ssl->m_ssl = SSL_new(m_ssl->m_context);
   }
+  return m_ssl->m_ssl != nullptr;
 }
 
 void SecureSocket::freeSSL()
@@ -378,11 +348,14 @@ void SecureSocket::freeSSL()
 
   std::scoped_lock ssl_lock{ssl_mutex_};
 
+  const bool notify = !isFatal();
   isFatal(true);
   if (m_ssl) {
     if (m_ssl->m_ssl != nullptr) {
-      SSL_set_quiet_shutdown(m_ssl->m_ssl, 1);
-      SSL_shutdown(m_ssl->m_ssl);
+      // Send close_notify once without waiting for a reply on this nonblocking socket.
+      if (notify && SSL_is_init_finished(m_ssl->m_ssl)) {
+        SSL_shutdown(m_ssl->m_ssl);
+      }
 
       SSL_free(m_ssl->m_ssl);
       m_ssl->m_ssl = nullptr;
@@ -399,15 +372,22 @@ int SecureSocket::secureAccept(int socket)
 {
   std::scoped_lock ssl_lock{ssl_mutex_};
 
-  createSSL();
+  if (!createSSL()) {
+    disconnect();
+    return -1;
+  }
 
   // set connection socket to SSL state
-  SSL_set_fd(m_ssl->m_ssl, socket);
+  if (SSL_get_fd(m_ssl->m_ssl) == -1 && SSL_set_fd(m_ssl->m_ssl, socket) != 1) {
+    disconnect();
+    return -1;
+  }
+  ERR_clear_error();
 
   LOG_VERBOSE("accepting secure socket");
   int r = SSL_accept(m_ssl->m_ssl);
 
-  static int retry;
+  int retry = 0;
 
   checkResult(r, retry);
 
@@ -422,7 +402,7 @@ int SecureSocket::secureAccept(int socket)
 
   // If not fatal and no retry, state is good
   if (retry == 0) {
-    if (m_securityLevel == SecurityLevel::PeerAuth && !verifyCertFingerprint(Settings::tlsTrustedClientsDb())) {
+    if (!verifyCertFingerprint(Settings::tlsTrustedClientsDb())) {
       retry = 0;
       disconnect();
       return -1; // Fail
@@ -456,16 +436,23 @@ int SecureSocket::secureConnect(int socket)
 
   std::scoped_lock ssl_lock{ssl_mutex_};
 
-  createSSL();
+  if (!createSSL()) {
+    disconnect();
+    return -1;
+  }
 
   // attach the socket descriptor
-  SSL_set_fd(m_ssl->m_ssl, socket);
+  if (SSL_get_fd(m_ssl->m_ssl) == -1 && SSL_set_fd(m_ssl->m_ssl, socket) != 1) {
+    disconnect();
+    return -1;
+  }
+  ERR_clear_error();
 
   LOG_VERBOSE("connecting secure socket");
 
   int r = SSL_connect(m_ssl->m_ssl);
 
-  static int retry;
+  int retry = 0;
 
   checkResult(r, retry);
 
@@ -483,8 +470,6 @@ int SecureSocket::secureConnect(int socket)
   }
 
   retry = 0;
-  // No error, set ready, process and return ok
-  m_secureReady = true;
   if (verifyCertFingerprint(Settings::tlsTrustedServersDb())) {
     LOG_INFO("connected to secure socket");
     if (!showCertificate()) {
@@ -496,6 +481,7 @@ int SecureSocket::secureConnect(int socket)
     disconnect();
     return -1; // Fingerprint failed, error
   }
+  m_secureReady = true;
   LOG_VERBOSE("connected secure socket");
   SslLogger::logSecureCipherInfo(m_ssl->m_ssl);
   SslLogger::logSecureConnectInfo(m_ssl->m_ssl);
@@ -605,44 +591,28 @@ void SecureSocket::disconnect()
   sendEvent(StreamInputShutdown);
 }
 
-bool SecureSocket::verifyCertFingerprint(const QString &FingerprintDatabasePath) const
+bool SecureSocket::verifyCertFingerprint(const QString &path)
 {
-  const auto cert = SSL_get_peer_certificate(m_ssl->m_ssl);
+  auto *cert = SSL_get0_peer_certificate(m_ssl->m_ssl);
+  if (!cert || SSL_get_verify_result(m_ssl->m_ssl) != X509_V_OK || SSL_session_reused(m_ssl->m_ssl)) {
+    return false;
+  }
   const auto sha256 = deskflow::sslCertFingerprint(cert, QCryptographicHash::Sha256);
-
-  if (cert)
-    X509_free(cert);
-
-  if (!sha256.isValid())
-    return false;
-
   const auto fingerprint = deskflow::formatSSLFingerprint(sha256.data, false);
-  LOG_DEBUG("peer fingerprint: %s", qPrintable(fingerprint));
-  ipcSendToClient("peerFingerprint", fingerprint);
-
-  QFile file(FingerprintDatabasePath);
-
-  FingerprintDatabase db;
-  db.read(FingerprintDatabasePath);
-  const bool emptyDB = db.fingerprints().empty();
-
-  const auto &path = FingerprintDatabasePath;
-  if (file.exists() && emptyDB) {
-    LOG_ERR("failed to open trusted fingerprints file: %s", qPrintable(path));
+  deskflow::PeerTrust db;
+  if (!db.load(path + ".paired.json")) {
+    LOG_ERR("could not read paired machines");
     return false;
   }
-
-  if (!emptyDB) {
-    LOG_DEBUG("read %d fingerprint(s) from file: %s", db.fingerprints().size(), qPrintable(path));
+  if (const auto *permissions = db.lookup(fingerprint, m_endpoint)) {
+    m_permissions = *permissions;
+    LOG_INFO("authenticated peer using Ed25519 and X25519MLKEM768");
+    return true;
   }
-
-  if (!db.isTrusted(sha256)) {
-    LOG_WARN("fingerprint does not match trusted fingerprint");
-    return false;
-  }
-
-  LOG_DEBUG("fingerprint matches trusted fingerprint");
-  return true;
+  // Forward only to the authenticated GUI. Do not log pairing codes.
+  ipcSendToClient("peerFingerprint", fingerprint + ":" + m_endpoint.toUtf8().toHex());
+  LOG_WARN("unpaired identity or endpoint mismatch");
+  return false;
 }
 
 ISocketMultiplexerJob *SecureSocket::serviceConnect(ISocketMultiplexerJob *const, bool, bool, bool)

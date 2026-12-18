@@ -20,6 +20,7 @@ depends=(
   libglvnd
   libice
   libportal
+  libsecret
   libsm
   libstdc++
   libx11
@@ -31,7 +32,7 @@ depends=(
   libxkbfile
   libxrandr
   libxtst
-  openssl
+  'openssl>=3.5'
   qt6-base
   qt6-svg
   qt6-translations

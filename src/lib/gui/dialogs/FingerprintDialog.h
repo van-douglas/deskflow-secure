@@ -6,6 +6,7 @@
 
 #pragma once
 
+#include "io/IStream.h"
 #include "net/Fingerprint.h"
 
 #include <QDialog>
@@ -28,8 +29,13 @@ class FingerprintDialog : public QDialog
 public:
   explicit FingerprintDialog(
       QWidget *parent = nullptr, const Fingerprint &localFingerprint = {},
-      FingerprintDialogMode mode = FingerprintDialogMode::Local, const Fingerprint &remoteFingerprint = {}
+      FingerprintDialogMode mode = FingerprintDialogMode::Local, const Fingerprint &remoteFingerprint = {},
+      const QString &endpoint = {}
   );
+  deskflow::PeerPermissions permissions() const
+  {
+    return m_permissions;
+  }
   ~FingerprintDialog() override = default;
 
 private:
@@ -39,6 +45,7 @@ private:
   );
   void togglePreviewMode(bool hashMode);
   void updateModeButton(bool hashMode) const;
+  deskflow::PeerPermissions m_permissions;
   QLabel *m_lblHeader = nullptr;
   QLabel *m_lblFooter = nullptr;
   FingerprintPreview *m_localPreview = nullptr;

@@ -7,6 +7,8 @@
  */
 
 #include "client/ServerProxy.h"
+#include "base/SensitiveData.h"
+#include <QScopeGuard>
 
 #include "base/IEventQueue.h"
 #include "base/Log.h"
@@ -52,6 +54,7 @@ ServerProxy::ServerProxy(Client *client, deskflow::IStream *stream, IEventQueue 
 
 ServerProxy::~ServerProxy()
 {
+  deskflow::wipeString(m_clipboardDataCached);
   setKeepAliveRate(-1.0);
   m_events->removeHandler(EventTypes::StreamInputReady, m_stream->getEventTarget());
   m_events->removeHandler(EventTypes::ClipboardSending, this);
@@ -90,7 +93,6 @@ void ServerProxy::handleData()
     }
 
     // parse message
-    LOG_VERBOSE("msg from server: %c%c%c%c", code[0], code[1], code[2], code[3]);
     try {
       switch ((this->*m_parser)(code)) {
         using enum ConnectionResult;
@@ -234,7 +236,6 @@ ServerProxy::ConnectionResult ServerProxy::parseMessage(const uint8_t *code)
     uint16_t mask = 0;
     uint16_t button = 0;
     ProtocolUtil::readf(m_stream, kMsgDKeyDown1_1 + 4, &id, &mask, &button);
-    LOG_VERBOSE("recv key down id=0x%08x, mask=0x%04x, button=0x%04x", id, mask, button);
 
     keyDown(id, mask, button, "");
   }
@@ -257,7 +258,6 @@ ServerProxy::ConnectionResult ServerProxy::parseMessage(const uint8_t *code)
     uint16_t count = 0;
     uint16_t button = 0;
     ProtocolUtil::readf(m_stream, kMsgDKeyRepeat1_1 + 4, &id, &mask, &count, &button);
-    LOG_VERBOSE("recv key repeat id=0x%08x, mask=0x%04x, count=%d, button=0x%04x", id, mask, count, button);
 
     keyRepeat(id, mask, count, button, "");
   }
@@ -365,6 +365,7 @@ bool ServerProxy::onGrabClipboard(ClipboardID id)
 void ServerProxy::onClipboardChanged(ClipboardID id, const IClipboard *clipboard)
 {
   std::string data = IClipboard::marshall(clipboard);
+  const auto wipe = qScopeGuard([&] { deskflow::wipeString(data); });
   LOG_DEBUG("sending clipboard %d seqnum=%d", id, m_seqNum);
 
   StreamChunker::sendClipboard(data, data.size(), id, m_seqNum, m_events, this);
@@ -503,7 +504,6 @@ void ServerProxy::enter()
   uint16_t mask;
   uint32_t seqNum;
   ProtocolUtil::readf(m_stream, kMsgCEnter + 4, &x, &y, &seqNum, &mask);
-  LOG_VERBOSE("recv enter, %d,%d %d %04x", x, y, seqNum, mask);
 
   // discard old compressed mouse motion, if any
   m_compressMouse = false;
@@ -548,7 +548,7 @@ void ServerProxy::setClipboard()
     Clipboard clipboard;
     clipboard.unmarshall(m_clipboardDataCached, 0);
     m_client->setClipboard(id, &clipboard);
-    m_clipboardDataCached.clear();
+    deskflow::wipeString(m_clipboardDataCached);
     m_clipboardDataCached.shrink_to_fit();
 
     LOG_INFO("clipboard was updated");
@@ -580,8 +580,6 @@ void ServerProxy::keyDown(uint16_t id, uint16_t mask, uint16_t button, const std
 
   KeyID id2 = translateKey(static_cast<KeyID>(id));
   KeyModifierMask mask2 = translateModifierMask(static_cast<KeyModifierMask>(mask));
-  if (id2 != static_cast<KeyID>(id) || mask2 != static_cast<KeyModifierMask>(mask))
-    LOG_VERBOSE("key down translated to id=0x%08x, mask=0x%04x", id2, mask2);
 
   m_client->keyDown(id2, mask2, button, lang);
 }
@@ -592,8 +590,6 @@ void ServerProxy::keyRepeat(uint16_t id, uint16_t mask, uint16_t count, uint16_t
 
   KeyID id2 = translateKey(static_cast<KeyID>(id));
   KeyModifierMask mask2 = translateModifierMask(static_cast<KeyModifierMask>(mask));
-  if (id2 != static_cast<KeyID>(id) || mask2 != static_cast<KeyModifierMask>(mask))
-    LOG_VERBOSE("key repeat translated to id=0x%08x, mask=0x%04x", id2, mask2);
 
   m_client->keyRepeat(id2, mask2, count, button, lang);
 }
@@ -608,13 +604,10 @@ void ServerProxy::keyUp()
   uint16_t mask;
   uint16_t button;
   ProtocolUtil::readf(m_stream, kMsgDKeyUp + 4, &id, &mask, &button);
-  LOG_VERBOSE("recv key up id=0x%08x, mask=0x%04x, button=0x%04x", id, mask, button);
 
   // translate
   KeyID id2 = translateKey(static_cast<KeyID>(id));
   KeyModifierMask mask2 = translateModifierMask(static_cast<KeyModifierMask>(mask));
-  if (id2 != static_cast<KeyID>(id) || mask2 != static_cast<KeyModifierMask>(mask))
-    LOG_VERBOSE("key up translated to id=0x%08x, mask=0x%04x", id2, mask2);
 
   // forward
   m_client->keyUp(id2, mask2, button);

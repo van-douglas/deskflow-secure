@@ -8,7 +8,6 @@
 
 #pragma once
 
-#include "net/SecurityLevel.h"
 #include "server/Config.h"
 
 #include <deque>
@@ -28,10 +27,7 @@ class ClientListener
 {
 public:
   // The factories are adopted.
-  ClientListener(
-      const NetworkAddress &, std::unique_ptr<ISocketFactory> socketFactory, IEventQueue *events,
-      SecurityLevel securityLevel
-  );
+  ClientListener(const NetworkAddress &, std::unique_ptr<ISocketFactory> socketFactory, IEventQueue *events);
   ClientListener(ClientListener const &) = delete;
   ClientListener(ClientListener &&) = delete;
   ~ClientListener();
@@ -89,7 +85,6 @@ private:
   WaitingClients m_waitingClients;
   Server *m_server = nullptr;
   IEventQueue *m_events;
-  SecurityLevel m_securityLevel;
   ClientSockets m_clientSockets;
   NetworkAddress m_address;
 };

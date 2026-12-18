@@ -7,9 +7,9 @@
 
 #pragma once
 
-#include "net/SecurityLevel.h"
 #include "net/TCPSocket.h"
 
+#include <QString>
 #include <memory>
 #include <mutex>
 
@@ -17,7 +17,6 @@ class Event;
 class IEventQueue;
 class SocketMultiplexer;
 class ISocketMultiplexerJob;
-class QString;
 
 struct Ssl;
 
@@ -28,14 +27,8 @@ A secure socket using SSL.
 class SecureSocket : public TCPSocket
 {
 public:
-  SecureSocket(
-      IEventQueue *events, SocketMultiplexer *socketMultiplexer, IArchNetwork::AddressFamily family,
-      SecurityLevel securityLevel = SecurityLevel::Encrypted
-  );
-  SecureSocket(
-      IEventQueue *events, SocketMultiplexer *socketMultiplexer, ArchSocket socket,
-      SecurityLevel securityLevel = SecurityLevel::Encrypted
-  );
+  SecureSocket(IEventQueue *events, SocketMultiplexer *socketMultiplexer, IArchNetwork::AddressFamily family);
+  SecureSocket(IEventQueue *events, SocketMultiplexer *socketMultiplexer, ArchSocket socket);
   SecureSocket(SecureSocket const &) = delete;
   SecureSocket(SecureSocket &&) = delete;
   ~SecureSocket() override;
@@ -44,6 +37,10 @@ public:
   SecureSocket &operator=(SecureSocket &&) = delete;
 
   // ISocket overrides
+  const deskflow::PeerPermissions &peerPermissions() const override
+  {
+    return m_permissions;
+  }
   void close() override;
 
   // IDataSocket overrides
@@ -71,14 +68,14 @@ public:
 private:
   // SSL
   void initContext(bool server);
-  void createSSL();
+  bool createSSL();
   void freeSSL();
   int secureAccept(int s);
   int secureConnect(int s);
   bool showCertificate() const;
   void checkResult(int n, int &retry);
   void disconnect();
-  bool verifyCertFingerprint(const QString &FingerprintDatabasePath) const;
+  bool verifyCertFingerprint(const QString &path);
 
   ISocketMultiplexerJob *serviceConnect(ISocketMultiplexerJob *const socket, bool, bool, bool);
 
@@ -93,9 +90,10 @@ private:
   std::mutex ssl_mutex_;
 
   std::unique_ptr<Ssl> m_ssl;
+  QString m_endpoint;
+  deskflow::PeerPermissions m_permissions;
   bool m_secureReady = false;
   bool m_fatal = false;
-  SecurityLevel m_securityLevel = SecurityLevel::Encrypted;
 
   bool m_writeRetry = false;
   int m_writeRetrySize = 0;

@@ -674,7 +674,7 @@ void CoreProcess::onCoreIpcMessageReceived(const QString &command, const QString
   } else if (command == "retryIn") {
     Q_EMIT retryIn(args.toInt());
   } else if (command == "peerFingerprint") {
-    static const QRegularExpression fingerprint(QStringLiteral("\\A[0-9a-fA-F]{64}\\z"));
+    static const QRegularExpression fingerprint(QStringLiteral("\\A[0-9a-fA-F]{64}:(?:[0-9a-fA-F]{2}){0,512}\\z"));
     if (fingerprint.match(args).hasMatch()) {
       Q_EMIT peerFingerprint(args, m_ipcGeneration);
     }

@@ -24,4 +24,7 @@ public:
 public:
   size_t m_dataSize = 0;
   char *m_chunk = nullptr;
+
+private:
+  const size_t m_capacity;
 };

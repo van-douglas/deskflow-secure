@@ -50,6 +50,12 @@ public:
 class CapturingStream : public deskflow::IStream
 {
 public:
+  deskflow::PeerPermissions permissions{"client", true, true};
+  const deskflow::PeerPermissions &peerPermissions() const override
+  {
+    return permissions;
+  }
+
   QByteArray take()
   {
     auto bytes = m_buffer;
@@ -165,6 +171,19 @@ void ClientProxyTests::initTestCase()
 // These formats are frozen because shipped third-party clients parse them byte
 // for byte: Synergy 1.4 through 1.14.1 negotiate 1.4 through 1.7, Barrier and
 // Input Leap negotiate 1.6, and Synergy 1.14.2 onwards and Deskflow negotiate 1.8.
+void ClientProxyTests::permissionsDenyInput()
+{
+  for (int minor : {0, 1, 6, 7, 8}) {
+    ProxyUnderTest test(minor);
+    test.stream->permissions = {};
+    test.proxy->keyDown(kKey, kMask, kButton, kLang);
+    test.proxy->keyRepeat(kKey, kMask, kCount, kButton, kLang);
+    test.proxy->keyUp(kKey, kMask, kButton);
+    test.proxy->grabClipboard(0);
+    QVERIFY(test.stream->take().isEmpty());
+  }
+}
+
 void ClientProxyTests::keyDown_data()
 {
   QTest::addColumn<int>("minor");

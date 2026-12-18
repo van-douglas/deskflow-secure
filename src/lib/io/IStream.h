@@ -9,10 +9,18 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 
 class IEventQueue;
 
 namespace deskflow {
+
+struct PeerPermissions
+{
+  std::string identity;
+  bool keyboard = false;
+  bool clipboard = false;
+};
 
 //! Bidirectional stream interface
 /*!
@@ -23,6 +31,12 @@ class IStream
 public:
   IStream() = default;
   virtual ~IStream() = default;
+  virtual const PeerPermissions &peerPermissions() const
+  {
+    static const PeerPermissions denied;
+    return denied;
+  }
+
   //! @name manipulators
   //@{
 

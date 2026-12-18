@@ -8,7 +8,7 @@
 Use the keyboard, mouse, or trackpad of one computer to control nearby computers,
 and work seamlessly between them.
 It's like a software KVM (but without the video).
-TLS encryption is enabled by default. Wayland is supported. Clipboard sharing is supported.
+This build requires mutual TLS 1.3 and hybrid key exchange. [Upgrade and pair both machines](../security/transport-hardening.md) before sharing input. Wayland is supported.
 
 > [!TIP]
 >
@@ -144,8 +144,7 @@ free to [start a discussion](https://github.com/deskflow/deskflow/discussions) o
 
 ### Is clipboard sharing supported?
 
-Absolutely. The clipboard-sharing feature is a cornerstone feature of the product and we are
-committed to maintaining and improving that feature.
+Yes. Enable sharing on the server and grant clipboard access when pairing on both machines. Clipboard sharing defaults to off.
 
 ### Is Wayland for Linux supported?
 

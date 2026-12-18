@@ -6,6 +6,7 @@
  */
 
 #include "io/StreamBuffer.h"
+#include "base/SensitiveData.h"
 
 #include <assert.h>
 
@@ -34,6 +35,7 @@ const void *StreamBuffer::peek(uint32_t n)
   ++scan;
   while (head->size() - m_headUsed < n && scan != m_chunks.end()) {
     head->insert(head->end(), scan->begin(), scan->end());
+    deskflow::wipeBytes(scan->data(), scan->size());
     scan = m_chunks.erase(scan);
   }
 
@@ -44,6 +46,9 @@ void StreamBuffer::pop(uint32_t n)
 {
   // discard all chunks if n is greater than or equal to m_size
   if (n >= m_size) {
+    for (auto &chunk : m_chunks) {
+      deskflow::wipeBytes(chunk.data(), chunk.size());
+    }
     m_size = 0;
     m_headUsed = 0;
     m_chunks.clear();
@@ -59,12 +64,14 @@ void StreamBuffer::pop(uint32_t n)
   while (scan->size() - m_headUsed <= n) {
     n -= (uint32_t)scan->size() - m_headUsed;
     m_headUsed = 0;
+    deskflow::wipeBytes(scan->data(), scan->size());
     scan = m_chunks.erase(scan);
     assert(scan != m_chunks.end());
   }
 
   // remove left over bytes from the head chunk
   if (n > 0) {
+    deskflow::wipeBytes(scan->data() + m_headUsed, n);
     m_headUsed += n;
   }
 }

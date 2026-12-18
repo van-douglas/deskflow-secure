@@ -3,7 +3,8 @@
 To build Deskflow you will a minimum of: 
     - [cmake] 3.24+
     - [Qt] 6.7.0+
-    - [openssl] 3.0+
+    - [openssl] 3.5+ with Ed25519 and X25519MLKEM768
+    - libsecret-1 development files and an unlocked Secret Service for GUI identity generation on Linux and BSD
     - [libportal] 0.9.1+ (linux, bsd)
     - [libei] 1.3+ (linux, bsd)
 

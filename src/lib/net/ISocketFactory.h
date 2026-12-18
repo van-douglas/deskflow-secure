@@ -9,7 +9,6 @@
 #pragma once
 
 #include "arch/IArchNetwork.h"
-#include "net/SecurityLevel.h"
 
 class IDataSocket;
 class IListenSocket;
@@ -27,16 +26,10 @@ public:
   //@{
 
   //! Create data socket
-  virtual IDataSocket *create(
-      IArchNetwork::AddressFamily family = IArchNetwork::AddressFamily::INet,
-      SecurityLevel securityLevel = SecurityLevel::PlainText
-  ) const = 0;
+  virtual IDataSocket *create(IArchNetwork::AddressFamily family = IArchNetwork::AddressFamily::INet) const = 0;
 
   //! Create listen socket
-  virtual IListenSocket *createListen(
-      IArchNetwork::AddressFamily family = IArchNetwork::AddressFamily::INet,
-      SecurityLevel securityLevel = SecurityLevel::PlainText
-  ) const = 0;
+  virtual IListenSocket *createListen(IArchNetwork::AddressFamily family = IArchNetwork::AddressFamily::INet) const = 0;
 
   //@}
 };

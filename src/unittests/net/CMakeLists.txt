@@ -30,3 +30,13 @@ create_test(
 )
 
 
+
+if(UNIX)
+  create_test(
+    NAME SecureSocketTests
+    DEPENDS net
+    LIBS base arch io mt app
+    SOURCE SecureSocketTests.cpp
+    WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/src/lib/net"
+  )
+endif()

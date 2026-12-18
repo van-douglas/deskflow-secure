@@ -5,6 +5,8 @@
  */
 
 #include "server/ClientProxy1_6.h"
+#include "base/SensitiveData.h"
+#include <QScopeGuard>
 
 #include "base/Log.h"
 #include "deskflow/ClipboardChunk.h"
@@ -28,18 +30,18 @@ ClientProxy1_6::ClientProxy1_6(const std::string &name, deskflow::IStream *strea
 
 ClientProxy1_6::~ClientProxy1_6()
 {
+  deskflow::wipeString(m_clipboardDataCached);
   m_events->removeHandler(EventTypes::ClipboardSending, this);
 }
 
 void ClientProxy1_6::setClipboard(ClipboardID id, const IClipboard *clipboard)
 {
   // ignore if this clipboard is already clean
-  if (m_clipboard[id].m_dirty) {
+  if (getStream()->peerPermissions().clipboard && m_clipboard[id].m_dirty) {
     // this clipboard is now clean
     m_clipboard[id].m_dirty = false;
-    Clipboard::copy(&m_clipboard[id].m_clipboard, clipboard);
-
-    std::string data = m_clipboard[id].m_clipboard.marshall();
+    std::string data = IClipboard::marshall(clipboard);
+    const auto wipe = qScopeGuard([&] { deskflow::wipeString(data); });
 
     size_t size = data.size();
     LOG_DEBUG("sending clipboard %d to \"%s\"", id, getName().c_str());
@@ -55,7 +57,8 @@ bool ClientProxy1_6::recvClipboard()
   uint32_t seq;
 
   auto r = ClipboardChunk::assemble(
-      getStream(), m_clipboardDataCached, id, seq, m_clipboardChunkState, m_server->getMaximumClipboardSizeBytes()
+      getStream(), m_clipboardDataCached, id, seq, m_clipboardChunkState,
+      getStream()->peerPermissions().clipboard ? m_server->getMaximumClipboardSizeBytes() : 0
   );
 
   if (r == TransferState::Started) {
@@ -69,7 +72,7 @@ bool ClientProxy1_6::recvClipboard()
     // save clipboard
     m_clipboard[id].m_clipboard.unmarshall(m_clipboardDataCached, 0);
     m_clipboard[id].m_sequenceNumber = seq;
-    m_clipboardDataCached.clear();
+    deskflow::wipeString(m_clipboardDataCached);
     m_clipboardDataCached.shrink_to_fit();
 
     // notify

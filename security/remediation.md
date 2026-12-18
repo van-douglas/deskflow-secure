@@ -1,5 +1,7 @@
 # Deskflow security remediation
 
+**Follow-up hardening.** See the [transport and input privacy report](transport-hardening.md) and the **Transport** sheet in the [workbook](audit-findings.xlsx) for DF-19 through DF-26, including the new pairing requirements.
+
 **December 17, 2026** · Local changes based on commit `21f4301b4`. The [original audit](findings.md) examined `42cb8af24`. The [workbook](audit-findings.xlsx) opens on the remediation register and retains the original four audit sheets.
 
 All 18 reviewed findings have code, test or workflow changes. **DF-02 still needs native Windows testing. I recommend verifying service controls before releasing a Windows build.** The original scanner inventory includes duplicates, coverage diagnostics and unconfirmed matches. Those rows are historical evidence and have not been marked fixed as a group.

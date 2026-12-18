@@ -29,7 +29,15 @@ Fingerprint sslCertFingerprint(const X509 *cert, QCryptographicHash::Algorithm t
 
 bool loadPemCertificate(SSL_CTX *context, QFile &file);
 
-void generatePemSelfSignedCert(const QString &path, int keyLength = 2048);
+bool configureTls(SSL_CTX *context);
+bool validIdentity(X509 *cert);
+
+enum class KeyStorage
+{
+  System,
+  OwnerOnlyFile
+};
+void generatePemSelfSignedCert(const QString &path, KeyStorage storage = KeyStorage::System);
 
 QString generateFingerprintArt(const QByteArray &rawDigest);
 } // namespace deskflow

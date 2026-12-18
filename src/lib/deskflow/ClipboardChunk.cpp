@@ -5,6 +5,8 @@
  */
 
 #include "deskflow/ClipboardChunk.h"
+#include "base/SensitiveData.h"
+#include <QScopeGuard>
 
 #include "base/Log.h"
 #include "deskflow/ProtocolTypes.h"
@@ -17,7 +19,7 @@ namespace {
 
 void clearCachedData(std::string &dataCached)
 {
-  dataCached.clear();
+  deskflow::wipeString(dataCached);
   dataCached.shrink_to_fit();
 }
 
@@ -83,11 +85,12 @@ TransferState ClipboardChunk::assemble(
   using enum TransferState;
   uint8_t mark;
   std::string data;
+  const auto wipe = qScopeGuard([&] { deskflow::wipeString(data); });
   auto reset = [&]() {
     state = {};
     clearCachedData(dataCached);
   };
-  auto isOversize = [&]() { return state.expectedSize > maxDataSize; };
+  auto isOversize = [&]() { return !maxDataSize || state.expectedSize > maxDataSize; };
 
   if (!ProtocolUtil::readf(stream, kMsgDClipboard + 4, &id, &sequence, &mark, &data)) {
     reset();
@@ -104,7 +107,7 @@ TransferState ClipboardChunk::assemble(
     bool ok = false;
     const auto expected = QString::fromStdString(data).toULongLong(&ok);
     if (!ok || expected > std::numeric_limits<size_t>::max()) {
-      LOG_ERR("clipboard invalid size header: %s", data.c_str());
+      LOG_ERR("clipboard invalid size header");
       reset();
       return Error;
     }
@@ -184,6 +187,7 @@ void ClipboardChunk::send(deskflow::IStream *stream, void *data)
   uint8_t mark = chunk[5];
   std::string dataChunk(&chunk[6], clipboardData->m_dataSize);
 
+  const auto wipe = qScopeGuard([&] { deskflow::wipeString(dataChunk); });
   switch (mark) {
   case ChunkType::DataStart:
     LOG_VERBOSE("sending clipboard chunk start: size=%s", dataChunk.c_str());

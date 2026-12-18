@@ -10,6 +10,7 @@
 #include "deskflow/ProtocolTypes.h"
 #include "deskflow/ProtocolUtil.h"
 #include "deskflow/ipc/CoreIpc.h"
+#include "io/IStream.h"
 
 #include <cstring>
 #include <string>
@@ -41,9 +42,10 @@ ServerProxy::ConnectionResult ServerProxy1_8::parseMessage(const uint8_t *code)
     uint16_t button = 0;
     std::string lang;
     ProtocolUtil::readf(getStream(), kMsgDKeyDown + 4, &id, &mask, &button, &lang);
-    LOG_VERBOSE("recv key down id=0x%08x, mask=0x%04x, button=0x%04x, lang=\"%s\"", id, mask, button, lang.c_str());
 
-    setActiveServerLayout(lang);
+    if (getStream()->peerPermissions().keyboard) {
+      setActiveServerLayout(lang);
+    }
     keyDown(id, mask, button, lang);
   } else if (memcmp(code, kMsgDKeyRepeat, 4) == 0) {
     uint16_t id = 0;
@@ -52,10 +54,6 @@ ServerProxy::ConnectionResult ServerProxy1_8::parseMessage(const uint8_t *code)
     uint16_t button = 0;
     std::string lang;
     ProtocolUtil::readf(getStream(), kMsgDKeyRepeat + 4, &id, &mask, &count, &button, &lang);
-    LOG_VERBOSE(
-        "recv key repeat id=0x%08x, mask=0x%04x, count=%d, button=0x%04x, lang=\"%s\"", id, mask, count, button,
-        lang.c_str()
-    );
 
     keyRepeat(id, mask, count, button, lang);
   } else if (memcmp(code, kMsgCEnter, 4) == 0) {
@@ -72,6 +70,9 @@ void ServerProxy1_8::setServerLayouts()
 {
   std::string serverLayouts;
   ProtocolUtil::readf(getStream(), kMsgDLanguageSynchronisation + 4, &serverLayouts);
+  if (!getStream()->peerPermissions().keyboard) {
+    return;
+  }
   m_layoutManager.setRemoteLayouts(serverLayouts);
 
   if (const auto missingLayouts = m_layoutManager.getMissedLayouts(); !missingLayouts.empty()) {

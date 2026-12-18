@@ -137,7 +137,11 @@ bool OSXClipboard::has(Format format) const
     return false;
 
   PasteboardItemID item;
-  PasteboardGetItemIdentifier(m_pboard, (CFIndex)1, &item);
+  PasteboardFlavorFlags privacyFlags;
+  if (PasteboardGetItemIdentifier(m_pboard, (CFIndex)1, &item) != noErr ||
+      PasteboardGetItemFlavorFlags(m_pboard, item, CFSTR("org.nspasteboard.ConcealedType"), &privacyFlags) == noErr) {
+    return false;
+  }
 
   for (ConverterList::const_iterator index = m_converters.begin(); index != m_converters.end(); ++index) {
     IOSXClipboardConverter *converter = *index;

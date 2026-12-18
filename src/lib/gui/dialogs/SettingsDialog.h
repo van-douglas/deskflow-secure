@@ -28,6 +28,7 @@ public:
 
 Q_SIGNALS:
   void requestRemoveAllSettings();
+  void identityChanged();
 
 protected:
   void changeEvent(QEvent *e) override;
@@ -39,23 +40,18 @@ private:
   void browseLogPath();
   void setLogToFile(bool logToFile);
   void accept() override;
-  bool isClientMode() const;
+  void revokePeer();
   void updateTlsControls();
-  void updateTlsControlsEnabled();
   void resetAllSettings();
   void updateText();
 
   /// @brief Load all settings.
   void loadFromConfig();
 
-  /// @brief Updates the key length value based on the loaded file.
-  void updateKeyLengthOnFile(const QString &path);
+  void updateCertificateStatus(const QString &path);
 
   /// @brief Enables controls when they should be.
   void updateControls();
-
-  /// @brief updates the setting vaule for key size.
-  void updateRequestedKeySize() const;
 
   /// @brief update if the log level warning is shown
   void logLevelChanged();

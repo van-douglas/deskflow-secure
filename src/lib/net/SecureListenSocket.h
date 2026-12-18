@@ -7,7 +7,6 @@
 
 #pragma once
 
-#include "net/SecurityLevel.h"
 #include "net/TCPListenSocket.h"
 
 class IEventQueue;
@@ -17,14 +16,9 @@ class IDataSocket;
 class SecureListenSocket : public TCPListenSocket
 {
 public:
-  SecureListenSocket(
-      IEventQueue *events, SocketMultiplexer *socketMultiplexer, IArchNetwork::AddressFamily family,
-      SecurityLevel securityLevel = SecurityLevel::PlainText
-  );
+  SecureListenSocket(IEventQueue *events, SocketMultiplexer *socketMultiplexer, IArchNetwork::AddressFamily family);
 
   // IListenSocket overrides
   std::unique_ptr<IDataSocket> accept() override;
 
-private:
-  const SecurityLevel m_securityLevel;
 };

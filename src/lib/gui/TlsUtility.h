@@ -14,24 +14,11 @@ namespace deskflow::gui::TlsUtility {
 bool generateCertificate();
 
 /**
- * @brief Checks the settings values Settings::Security::TlsEnabled
- * @return true when tls is enabled
- */
-bool isEnabled();
-
-/**
  * @brief isCertValid
  * @param certPath the path of the file to check, when not set uses Settings::Security::Certificate value
  * @return true if the certificate is valid
  */
 bool isCertValid(const QString &certPath = Settings::value(Settings::Security::Certificate).toString());
-
-/**
- * @brief Get the lenght of a key
- * @param certPath path of the file to check, when unset will use the value of Settings::Security::Certificate
- * @return the bitsize of the key or -1 if there was an error reading the file
- */
-int getCertKeyLength(const QString &certPath = Settings::value(Settings::Security::Certificate).toString());
 
 /**
  * @brief get the SHA256 fingerprint of a certificatefile.

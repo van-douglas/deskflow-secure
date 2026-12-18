@@ -28,7 +28,10 @@ add_library(net STATIC
   NetworkAddress.h
   SecureListenSocket.cpp
   SecureListenSocket.h
-  SecurityLevel.h
+  IdentityStore.cpp
+  IdentityStore.h
+  PeerTrust.cpp
+  PeerTrust.h
   SecureSocket.cpp
   SecureSocket.h
   SocketException.cpp
@@ -59,4 +62,19 @@ if(WIN32)
     PUBLIC OpenSSL::applink
     PRIVATE Crypt32 ws2_32
   )
+endif()
+
+if(APPLE)
+  target_link_libraries(net PRIVATE "-framework Security" "-framework CoreFoundation")
+elseif(WIN32)
+  target_link_libraries(net PRIVATE Advapi32)
+else()
+  find_package(PkgConfig REQUIRED)
+  pkg_check_modules(SECRET IMPORTED_TARGET libsecret-1)
+  if(SECRET_FOUND)
+    target_link_libraries(net PRIVATE PkgConfig::SECRET)
+    target_compile_definitions(net PRIVATE DESKFLOW_LIBSECRET)
+  else()
+    message(WARNING "Install libsecret-1 for OS-backed identity storage")
+  endif()
 endif()

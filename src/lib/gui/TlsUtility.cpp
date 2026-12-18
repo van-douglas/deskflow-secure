@@ -11,91 +11,35 @@
 #include "net/SecureUtils.h"
 
 #include <QFile>
-#include <QSslCertificate>
-#include <QSslKey>
-#include <QString>
+#include <QScopeGuard>
+#include <openssl/pem.h>
 
 namespace deskflow::gui::TlsUtility {
 
-bool isEnabled()
-{
-  return Settings::value(Settings::Security::TlsEnabled).toBool();
-}
-
 bool isCertValid(const QString &certPath)
 {
-  const auto certs = QSslCertificate::fromPath(certPath);
-  if (certs.isEmpty()) {
-    //: %1 will be replaced by the certificate path
-    qDebug() << QObject::tr("failed to read key from certificate file: %1").arg(certPath);
-    return false;
-  }
-
-  const auto cert = certs.first();
-  if (cert.isNull()) {
-    //: %1 will be replaced by the certificate path
-    qDebug() << QObject::tr("failed to parse certificate file: %1").arg(certPath);
-    return false;
-  }
-
-  const auto key = cert.publicKey();
-  if (key.isNull()) {
-    //: %1 will be replaced by the certificate path
-    qDebug() << QObject::tr("failed to read key from certificate file: %1").arg(certPath);
-    return false;
-  }
-
-  if (key.length() != Settings::value(Settings::Security::KeySize).toInt()) {
-    qDebug() << QObject::tr("key detected is the incorrect size");
-    return false;
-  }
-
-  if (key.algorithm() != QSsl::Rsa) {
-    //: %1 will be replaced by the certificate path
-    qDebug() << QObject::tr("failed to read RSA key from certificate file: %1").arg(certPath);
-    return false;
-  }
-
-  return true;
-}
-
-int getCertKeyLength(const QString &certPath)
-{
-  QFile file(certPath);
-  if (!file.open(QFile::ReadOnly)) {
-    //: %1 will be replaced by the certificate path
-    qDebug() << QObject::tr("failed to read key from certificate file: %1").arg(certPath);
-    return -1;
-  }
-
-  const auto key = QSslKey(&file, QSsl::Rsa);
-  if (key.isNull()) {
-    //: %1 will be replaced by the certificate path
-    qDebug() << QObject::tr("failed to parse certificate file: %1").arg(certPath);
-    return -1;
-  }
-  return key.length();
+  return !certFingerprint(certPath).isEmpty();
 }
 
 QByteArray certFingerprint(const QString &certPath)
 {
-  QByteArray fingerprint;
-
-  const auto certs = QSslCertificate::fromPath(certPath);
-  if (certs.isEmpty()) {
-    //: %1 will be replaced by the certificate path
-    qDebug() << QObject::tr("failed to read key from certificate file: %1").arg(certPath);
-    return fingerprint;
+  QFile file(certPath);
+  if (!file.open(QFile::ReadOnly) || file.size() > 64 * 1024) {
+    return {};
   }
-
-  const auto cert = certs.first();
-  if (cert.isNull()) {
-    //: %1 will be replaced by the certificate path
-    qWarning() << QObject::tr("failed to parse certificate file: %1").arg(certPath);
-    return fingerprint;
+  auto bytes = file.readAll();
+  const auto wipe = qScopeGuard([&] { OPENSSL_cleanse(bytes.data(), bytes.size()); });
+  auto *bio = BIO_new_mem_buf(bytes.constData(), static_cast<int>(bytes.size()));
+  if (!bio) {
+    return {};
   }
-
-  return cert.digest(QCryptographicHash::Sha256);
+  const auto release = qScopeGuard([&] { BIO_free(bio); });
+  auto *cert = PEM_read_bio_X509(bio, nullptr, nullptr, nullptr);
+  const auto certFree = qScopeGuard([&] { X509_free(cert); });
+  if (!deskflow::validIdentity(cert)) {
+    return {};
+  }
+  return deskflow::sslCertFingerprint(cert, QCryptographicHash::Sha256).data;
 }
 
 bool generateCertificate()
@@ -105,7 +49,6 @@ bool generateCertificate()
       "all clients must trust the new fingerprint"
   );
 
-  const auto keyLength = std::max(2048, Settings::value(Settings::Security::KeySize).toInt());
   const auto certPath = Settings::value(Settings::Security::Certificate).toString();
 
   QFileInfo info(certPath);
@@ -115,7 +58,7 @@ bool generateCertificate()
   }
 
   try {
-    deskflow::generatePemSelfSignedCert(certPath, keyLength);
+    deskflow::generatePemSelfSignedCert(certPath);
   } catch (const std::exception &e) {
     qCritical() << "failed to generate self-signed pem cert:" << e.what();
     return false;

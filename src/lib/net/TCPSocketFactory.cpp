@@ -23,25 +23,14 @@ TCPSocketFactory::TCPSocketFactory(IEventQueue *events, SocketMultiplexer *socke
   // do nothing
 }
 
-IDataSocket *TCPSocketFactory::create(IArchNetwork::AddressFamily family, SecurityLevel securityLevel) const
+IDataSocket *TCPSocketFactory::create(IArchNetwork::AddressFamily family) const
 {
-  if (securityLevel != SecurityLevel::PlainText) {
-    auto *secureSocket = new SecureSocket(m_events, m_socketMultiplexer, family, securityLevel);
-    secureSocket->initSsl(false);
-    return secureSocket;
-  } else {
-    return new TCPSocket(m_events, m_socketMultiplexer, family);
-  }
+  auto *socket = new SecureSocket(m_events, m_socketMultiplexer, family);
+  socket->initSsl(false);
+  return socket;
 }
 
-IListenSocket *TCPSocketFactory::createListen(IArchNetwork::AddressFamily family, SecurityLevel securityLevel) const
+IListenSocket *TCPSocketFactory::createListen(IArchNetwork::AddressFamily family) const
 {
-  IListenSocket *socket = nullptr;
-  if (securityLevel != SecurityLevel::PlainText) {
-    socket = new SecureListenSocket(m_events, m_socketMultiplexer, family, securityLevel);
-  } else {
-    socket = new TCPListenSocket(m_events, m_socketMultiplexer, family);
-  }
-
-  return socket;
+  return new SecureListenSocket(m_events, m_socketMultiplexer, family);
 }

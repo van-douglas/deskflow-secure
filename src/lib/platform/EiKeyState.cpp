@@ -306,10 +306,6 @@ void EiKeyState::fakeKey(const Keystroke &keystroke)
   if (keystroke.m_type != Keystroke::KeyType::Button)
     return;
 
-  LOG_VERBOSE(
-      "fake key: %03x (%08x) %s", keystroke.m_data.m_button.m_button, keystroke.m_data.m_button.m_client,
-      keystroke.m_data.m_button.m_press ? "down" : "up"
-  );
   m_computer->fakeKey(keystroke.m_data.m_button.m_button, keystroke.m_data.m_button.m_press);
 }
 
@@ -334,14 +330,12 @@ KeyID EiKeyState::mapKeyFromKeyval(uint32_t keyval) const
 
   auto keysym = static_cast<KeySym>(xkbKeysym);
   KeyID keyid = XDGKeyUtil::mapKeySymToKeyID(keysym);
-  LOG_VERBOSE("mapped key: code=%d keysym=0x%04lx to keyID=%d", keyval, keysym, keyid);
 
   return keyid;
 }
 
 void EiKeyState::updateXkbState(uint32_t keyval, bool isPressed)
 {
-  LOG_VERBOSE("update key state: keyval=%d pressed=%i", keyval, isPressed);
   xkb_state_update_key(m_xkbState, keyval, isPressed ? XKB_KEY_DOWN : XKB_KEY_UP);
 }
 

@@ -208,6 +208,11 @@ void ClientProxyUnknown::handleData()
       throw BadClientException();
     }
 
+    if (name.empty() || name != m_stream->peerPermissions().identity) {
+      LOG_WARN("client name does not match paired identity");
+      throw BadClientException();
+    }
+
     // disallow invalid version numbers
     if (major <= 0 || minor < 0) {
       throw IncompatibleClientException(major, minor);

@@ -7,6 +7,7 @@
 
 #include "arch/Arch.h"
 #include "base/Log.h"
+#include "base/SensitiveData.h"
 
 #include "platform/XWindowsClipboard.h"
 
@@ -276,6 +277,7 @@ void XWindowsClipboard::add(Format format, const std::string &data)
   LOG_DEBUG("add %d bytes to clipboard %d format: %d", data.size(), m_id, format);
 
   const auto formatID = static_cast<int>(format);
+  deskflow::wipeString(m_data[formatID]);
   m_data[formatID] = data;
   m_added[formatID] = true;
 
@@ -428,7 +430,7 @@ void XWindowsClipboard::doClearCache()
   m_checkCache = false;
   m_cached = false;
   for (int32_t index = 0; index < static_cast<int>(Format::TotalFormats); ++index) {
-    m_data[index] = "";
+    deskflow::wipeString(m_data[index]);
     m_added[index] = false;
   }
 }
@@ -474,7 +476,14 @@ void XWindowsClipboard::icccmFillCache()
   XWindowsUtil::convertAtomProperty(data);
   auto targets = static_cast<const Atom *>(static_cast<const void *>(data.data()));
   const uint32_t numTargets = data.size() / sizeof(Atom);
-  LOG_DEBUG("  available targets: %s", XWindowsUtil::atomsToString(m_display, targets, numTargets).c_str());
+  const auto hint = XInternAtom(m_display, "x-kde-passwordManagerHint", True);
+  const auto mimeHint = XInternAtom(m_display, "application/x-kde-passwordManagerHint", True);
+  for (uint32_t i = 0; i < numTargets; ++i) {
+    if (targets[i] == hint || targets[i] == mimeHint) {
+      doClearCache();
+      return;
+    }
+  }
 
   // try each converter in order (because they're in order of
   // preference).
@@ -1012,56 +1021,6 @@ bool XWindowsClipboard::sendReply(Reply *reply)
   LOG_VERBOSE("clipboard: sending notify to 0x%08x,%d,%d", reply->m_requestor, reply->m_target, reply->m_property);
   reply->m_replied = true;
 
-  // nothing to log
-  if (CLOG->getFilter() < LogLevel::Level::Verbose) {
-    sendNotify(
-        reply->m_requestor, m_selection, reply->m_target, reply->m_property, static_cast<unsigned int>(reply->m_time)
-    );
-
-    // wait for delete notify
-    return false;
-  }
-
-  // dump every property on the requestor window to the Trace
-  // log.  we've seen what appears to be a bug in lesstif and
-  // knowing the properties may help design a workaround, if
-  // it becomes necessary.
-  XWindowsUtil::ErrorLock lock(m_display);
-  int n;
-  Atom *props = XListProperties(m_display, reply->m_requestor, &n);
-  LOG_VERBOSE("properties of 0x%08x:", reply->m_requestor);
-  for (int i = 0; i < n; ++i) {
-    Atom target;
-    std::string data;
-    char *name = XGetAtomName(m_display, props[i]);
-    if (!XWindowsUtil::getWindowProperty(m_display, reply->m_requestor, props[i], &data, &target, nullptr, False)) {
-      LOG_VERBOSE("  %s: <can't read property>", name);
-    } else {
-      // convert to hex if contains non ascii symbols
-      if (std::ranges::find_if(data, [](const unsigned char &c) { return c < 32 || c > 126; }) != data.end()) {
-        const std::string hex_digits = "0123456789abcdef";
-        std::string tmp;
-        tmp.reserve(data.length() * 3);
-        std::ranges::for_each(data, [&hex_digits, &tmp](const unsigned char &c) {
-          tmp += hex_digits[c >> 16];
-          tmp += hex_digits[c & 15];
-          tmp += ' ';
-        });
-        data = tmp;
-      }
-      char *type = XGetAtomName(m_display, target);
-      LOG_VERBOSE("  %s (%s): %s", name, type, data.c_str());
-      if (type != nullptr) {
-        XFree(type);
-      }
-    }
-    if (name != nullptr) {
-      XFree(name);
-    }
-  }
-  if (props != nullptr) {
-    XFree(props);
-  }
   sendNotify(reply->m_requestor, m_selection, reply->m_target, reply->m_property, reply->m_time);
 
   // wait for delete notify

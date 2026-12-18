@@ -122,14 +122,9 @@ This section contains options used by the application logging it will begin with
 
 ### Security
 
-This section contains options used by the application security it will begin with `[security]`
+The `[security]` section accepts `certificate`, the path to the local Ed25519 certificate. The GUI stores the corresponding private key in the system credential store. Mutual TLS 1.3 and certificate pinning are mandatory. The former `tlsEnabled`, `checkPeerFingerprints` and `keySize` settings no longer change transport policy and can be removed during settings cleanup.
 
-|Option                 |   Valid Values    |Description|
-|:----------------------|:-----------------:|:-----------|
-| checkPeerFingerprints | `true` or `false` | When true peers will have their fingerprints confirmed by the user and stored [default: true] |
-| certificate           | Filepath          | Path to the certificate to use to encrypt messages.|
-| keySize               | `2048` OR `4096`  | Size of the TLS key to use [default: 2048]| 
-| tlsEnabled            | `true` or `false` | Are we using TLS encryption when communicating [default: true].|
+See [machine pairing](../security/transport-hardening.md) for upgrade, access controls and revocation.
 
 ### Server
 
@@ -140,7 +135,7 @@ This section contains options used when in server mode it will begin with `[serv
 | clipboardSize      | int > 0           | Deskflow will send a maximum of `N` megabytes of clipboard data to another computer when the mouse transitions to that computer. Clients use the server's value for both sending and receiving.|
 | defaultLockToComputerState| `true` or `false` | When this is true the cursor is locked to the new computer when switching (default: false)|
 | disableLockToComputer| `true` or `false` | If false pressing scroll lock will toggle your cursor to be locked to current computer. (default: false) |
-| enableClipboard    | `true` or `false` | When `true` the clipboard will be shared with all clients If set to ''true'' then clipboard shared and the ''clipboardSharingSize'' setting will be used. If set to false, then clipboard sharing will be disabled and the the ''clipboardSharingSize'' setting will be ignored.|
+| enableClipboard    | `true` or `false` | Defaults to `false`. Both peers must also allow clipboard sharing at pairing. Deskflow limits forwarding to a 60-second window after a clipboard ownership change. |
 | enableHeartbeat    | `true` or `false` | Send a heartbeat to connected clients; this has been replaced by internal keep alive (default: false)|
 | enableSwitchDelay  | `true` or `false` | Switching will be delayed by the set value (default: false)|
 | enableSwitchDoubleTap  | `true` or `false` | Enables the doubletap to switch method (default: false)|

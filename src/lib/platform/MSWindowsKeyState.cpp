@@ -1166,10 +1166,6 @@ void MSWindowsKeyState::fakeKey(const Keystroke &keystroke)
 {
   switch (keystroke.m_type) {
   case Keystroke::KeyType::Button: {
-    LOG(
-        (CLOG_VERBOSE "  %03x (%08x) %s", keystroke.m_data.m_button.m_button, keystroke.m_data.m_button.m_client,
-         keystroke.m_data.m_button.m_press ? "down" : "up")
-    );
     KeyButton scanCode = keystroke.m_data.m_button.m_button;
 
     // windows doesn't send key ups for key repeats
@@ -1209,10 +1205,8 @@ void MSWindowsKeyState::fakeKey(const Keystroke &keystroke)
     // key events.
     if (!keystroke.m_data.m_group.m_restore) {
       if (keystroke.m_data.m_group.m_absolute) {
-        LOG_VERBOSE("  group %d", keystroke.m_data.m_group.m_group);
         setWindowGroup(keystroke.m_data.m_group.m_group);
       } else {
-        LOG_VERBOSE("  group %+d", keystroke.m_data.m_group.m_group);
         setWindowGroup(getEffectiveGroup(pollActiveGroup(), keystroke.m_data.m_group.m_group));
       }
     }

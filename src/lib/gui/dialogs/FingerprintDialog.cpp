@@ -8,14 +8,18 @@
 
 #include "widgets/FingerprintPreview.h"
 
+#include "net/PeerTrust.h"
+#include <QCheckBox>
 #include <QFont>
 #include <QLabel>
+#include <QLineEdit>
 #include <QPushButton>
+#include <QRegularExpressionValidator>
 #include <QVBoxLayout>
 
 FingerprintDialog::FingerprintDialog(
     QWidget *parent, const Fingerprint &localFingerprint, FingerprintDialogMode mode,
-    const Fingerprint &remoteFingerprint
+    const Fingerprint &remoteFingerprint, const QString &endpoint
 )
     : QDialog(parent),
       m_lblHeader{new QLabel(this)},
@@ -34,6 +38,11 @@ FingerprintDialog::FingerprintDialog(
   layout->addLayout(
       localMode ? makeLocalLayout(localFingerprint) : makeCompareLayout(localFingerprint, isServer, remoteFingerprint)
   );
+  auto *codeLabel = new QLabel(
+      tr("This machine’s verification code  %1").arg(deskflow::PeerTrust::verificationCode(localFingerprint.data)), this
+  );
+  codeLabel->setTextInteractionFlags(Qt::TextSelectableByMouse);
+  layout->addWidget(codeLabel);
   layout->addWidget(m_lblFooter);
   layout->addWidget(m_buttonBox);
   setLayout(layout);
@@ -52,25 +61,42 @@ FingerprintDialog::FingerprintDialog(
     m_lblHeader->setAlignment(Qt::AlignHCenter);
     m_lblFooter->setAlignment(Qt::AlignHCenter);
 
-    auto body =
-        tr("Compare the fingerprints in this dialog to those on the %1.\n"
-           "Only connect if they match!");
-
+    setWindowTitle(isServer ? tr("Pair client") : tr("Pair server"));
+    m_lblHeader->setText(tr("Check both fingerprints directly on the other machine."));
+    m_lblFooter->setText(tr("Enter the other machine’s 20-character verification code."));
+    auto *code = new QLineEdit(this);
+    code->setMaxLength(20);
+    layout->insertWidget(layout->count() - 1, code);
+    auto *identity = new QLineEdit(endpoint, this);
+    identity->setReadOnly(!isServer);
     if (isServer) {
-      setWindowTitle(tr("New client connecting"));
-      m_lblHeader->setText(body.arg(tr("client")));
-      m_lblFooter->setText(tr("\nTrust client and allow connection?\n"));
-    } else {
-      setWindowTitle(tr("Connecting to a new server"));
-      m_lblHeader->setText(body.arg(tr("server")));
-      m_lblFooter->setText(tr("\nDo you want to connect to the server?\n"));
+      identity->setPlaceholderText(tr("Exact Deskflow name of the client"));
+      identity->setValidator(new QRegularExpressionValidator(QRegularExpression("[a-zA-Z0-9_.-]{1,255}"), identity));
     }
+    layout->insertWidget(layout->count() - 1, identity);
+    auto *keyboard =
+        new QCheckBox(isServer ? tr("Send keystrokes to this client") : tr("Accept keystrokes from this server"), this);
+    auto *clipboard = new QCheckBox(tr("Allow clipboard sharing with this machine"), this);
+    layout->insertWidget(layout->count() - 1, keyboard);
+    layout->insertWidget(layout->count() - 1, clipboard);
 
-    m_buttonBox->addButton(QDialogButtonBox::Yes);
-    m_buttonBox->addButton(QDialogButtonBox::No);
-    m_buttonBox->button(QDialogButtonBox::No)->setFocus();
-    connect(m_buttonBox->button(QDialogButtonBox::No), &QPushButton::clicked, this, &QDialog::reject);
-    connect(m_buttonBox->button(QDialogButtonBox::Yes), &QPushButton::clicked, this, &QDialog::accept);
+    auto *pair = m_buttonBox->addButton(tr("Pair"), QDialogButtonBox::AcceptRole);
+    pair->setEnabled(false);
+    const auto expected = deskflow::PeerTrust::verificationCode(remoteFingerprint.data);
+    auto validate = [=] {
+      pair->setEnabled(
+          !expected.isEmpty() && code->text().toUpper() == expected && !identity->text().isEmpty() &&
+          identity->hasAcceptableInput()
+      );
+    };
+    connect(identity, &QLineEdit::textChanged, this, validate);
+    connect(code, &QLineEdit::textChanged, this, validate);
+    connect(m_buttonBox->addButton(QDialogButtonBox::Cancel), &QPushButton::clicked, this, &QDialog::reject);
+    connect(pair, &QPushButton::clicked, this, [=, this] {
+      m_permissions = {identity->text().toStdString(), keyboard->isChecked(), clipboard->isChecked()};
+      accept();
+    });
+    code->setFocus();
   }
 
   updateModeButton(false);

@@ -15,6 +15,25 @@ void ClipboardTests::initTestCase()
   m_log.setFilter(LogLevel::Level::Verbose);
 }
 
+void ClipboardTests::privacyFilter()
+{
+  Clipboard clipboard;
+  QVERIFY(!clipboard.safeToShare());
+  QVERIFY(clipboard.open(0));
+  clipboard.add(IClipboard::Format::Text, "example");
+  clipboard.close();
+  QVERIFY(clipboard.safeToShare());
+  QVERIFY(clipboard.open(0));
+  clipboard.add(IClipboard::Format::HTML, "-----BEGIN OPENSSH PRIVATE KEY-----");
+  clipboard.close();
+  QVERIFY(!clipboard.safeToShare());
+  clipboard.clear();
+  QVERIFY(!clipboard.safeToShare());
+  QVERIFY(clipboard.open(0));
+  QVERIFY(clipboard.get(IClipboard::Format::Text).empty());
+  clipboard.close();
+}
+
 void ClipboardTests::basicFunction()
 {
   Clipboard clipboard;

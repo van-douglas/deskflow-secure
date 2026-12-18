@@ -19,10 +19,13 @@ class Clipboard : public IClipboard
 {
 public:
   Clipboard();
-  ~Clipboard() override = default;
+  ~Clipboard() override;
 
   //! @name manipulators
   //@{
+
+  bool safeToShare() const;
+  void clear();
 
   //! Unmarshall clipboard data
   /*!

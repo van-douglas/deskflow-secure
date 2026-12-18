@@ -8,6 +8,8 @@
 
 #pragma once
 
+#include <chrono>
+
 #include "deskflow/IClient.h"
 
 #include "base/Event.h"
@@ -234,10 +236,9 @@ private:
   bool m_ownClipboard[kClipboardEnd];
   bool m_sentClipboard[kClipboardEnd];
   IClipboard::Time m_timeClipboard[kClipboardEnd];
-  std::string m_dataClipboard[kClipboardEnd];
+  std::chrono::steady_clock::time_point m_clipboardDeadline[kClipboardEnd];
   IEventQueue *m_events = nullptr;
-  bool m_useSecureNetwork = false;
-  bool m_enableClipboard = true;
+  bool m_enableClipboard = false;
   bool m_relativeMouseMoves = false;
   bool m_hasRelativeRestorePosition = false;
   int32_t m_relativeRestoreX = 0;

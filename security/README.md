@@ -1,5 +1,7 @@
 # Deskflow security audit
 
+**Follow-up hardening.** See the [transport and input privacy report](transport-hardening.md) and the **Transport** sheet in the [workbook](audit-findings.xlsx) for DF-19 through DF-26, including the new pairing requirements.
+
 **Patch update, December 17, 2026.** See the [remediation report](remediation.md) and the **Remediation** sheet in the [Excel workbook](audit-findings.xlsx) for changes to all 18 findings, test results and Windows deployment implications. The sections below describe the original audit.
 
 ## Audit baseline

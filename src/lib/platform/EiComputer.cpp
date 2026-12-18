@@ -774,11 +774,6 @@ void EiComputer::onKeyEvent(ei_event *event)
 
   m_lastPressed = pressed ? keyid : kKeyNone;
 
-  LOG_VERBOSE(
-      "event: key %s%s keycode=%d keyid=%d mask=0x%x", pressed ? "press" : "release", repeat ? " (repeat)" : "",
-      keycode, keyid, mask
-  );
-
   if (m_isPrimary && onHotkey(keyid, pressed, mask)) {
     return;
   }
@@ -795,8 +790,6 @@ void EiComputer::onButtonEvent(ei_event *event)
   auto buttonID = mapButtonFromEvdev(event);
   bool pressed = ei_event_button_get_is_press(event);
   KeyModifierMask mask = m_keyState->pollActiveModifiers();
-
-  LOG_VERBOSE("event: button %s button=%d mask=0x%x", pressed ? "press" : "release", buttonID, mask);
 
   if (buttonID == kButtonNone) {
     LOG_DEBUG("event: button not recognized");
@@ -1028,7 +1021,6 @@ void EiComputer::handleSystemEvent(const Event &)
       }
       break;
     case EI_EVENT_KEYBOARD_MODIFIERS:
-      LOG_VERBOSE("event: keyboard modifiers locked=0x%x", ei_event_keyboard_get_xkb_mods_locked(event));
       m_keyState->updateLockedModifiers(ei_event_keyboard_get_xkb_mods_locked(event));
       break;
 

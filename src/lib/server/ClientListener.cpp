@@ -25,12 +25,10 @@
 //
 
 ClientListener::ClientListener(
-    const NetworkAddress &address, std::unique_ptr<ISocketFactory> socketFactory, IEventQueue *events,
-    SecurityLevel securityLevel
+    const NetworkAddress &address, std::unique_ptr<ISocketFactory> socketFactory, IEventQueue *events
 )
     : m_socketFactory{std::move(socketFactory)},
       m_events(events),
-      m_securityLevel(securityLevel),
       m_address(address)
 {
   assert(m_socketFactory != nullptr);
@@ -74,7 +72,7 @@ ClientProxy *ClientListener::getNextClient()
 
 void ClientListener::start()
 {
-  m_listen = m_socketFactory->createListen(ARCH->getAddrFamily(m_address.getAddress()), m_securityLevel);
+  m_listen = m_socketFactory->createListen(ARCH->getAddrFamily(m_address.getAddress()));
 
   // setup event handler
   m_events->addHandler(EventTypes::ListenSocketConnecting, m_listen, [this](const auto &) {
@@ -145,12 +143,6 @@ void ClientListener::handleClientConnecting()
         removeClientSocket(rawSocketPointer);
       }
   );
-
-  // When using non SSL, server accepts clients immediately, while SSL
-  // has to call secure accept which may require retry
-  if (m_securityLevel == SecurityLevel::PlainText) {
-    m_events->addEvent(Event(EventTypes::ClientListenerAccepted, rawSocketPointer->getEventTarget()));
-  }
 }
 
 void ClientListener::handleClientAccepted(IDataSocket *socket)

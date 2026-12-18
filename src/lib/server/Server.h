@@ -8,6 +8,8 @@
 
 #pragma once
 
+#include <chrono>
+
 #include "base/Event.h"
 #include "base/Stopwatch.h"
 #include "common/NetworkProtocol.h"
@@ -368,7 +370,12 @@ private:
 
   public:
     Clipboard m_clipboard;
-    std::string m_clipboardData;
+    EventQueueTimer *timer = nullptr;
+    std::chrono::steady_clock::time_point deadline{};
+    bool fresh() const
+    {
+      return std::chrono::steady_clock::now() < deadline;
+    }
     std::string m_clipboardOwner;
     uint32_t m_clipboardSeqNum = 0;
   };
@@ -471,5 +478,5 @@ private:
   bool m_lockedToComputer = false;
   bool m_defaultLockToComputerState = false;
   bool m_disableLockToComputer = false;
-  bool m_enableClipboard = true;
+  bool m_enableClipboard = false;
 };

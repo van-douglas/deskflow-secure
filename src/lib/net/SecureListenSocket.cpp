@@ -18,12 +18,9 @@
 //
 
 SecureListenSocket::SecureListenSocket(
-    IEventQueue *events, SocketMultiplexer *socketMultiplexer, IArchNetwork::AddressFamily family,
-    SecurityLevel securityLevel
+    IEventQueue *events, SocketMultiplexer *socketMultiplexer, IArchNetwork::AddressFamily family
 )
-    : TCPListenSocket(events, socketMultiplexer, family),
-      m_securityLevel{securityLevel}
-
+    : TCPListenSocket(events, socketMultiplexer, family)
 {
   // do nothing
 }
@@ -32,9 +29,7 @@ std::unique_ptr<IDataSocket> SecureListenSocket::accept()
 {
   std::unique_ptr<SecureSocket> secureSocket;
   try {
-    secureSocket = std::make_unique<SecureSocket>(
-        events(), socketMultiplexer(), ARCH->acceptSocket(socket(), nullptr), m_securityLevel
-    );
+    secureSocket = std::make_unique<SecureSocket>(events(), socketMultiplexer(), ARCH->acceptSocket(socket(), nullptr));
     secureSocket->initSsl(true);
 
     setListeningJob();

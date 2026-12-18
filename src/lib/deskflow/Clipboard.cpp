@@ -7,6 +7,7 @@
 
 #include "deskflow/Clipboard.h"
 #include "base/Log.h"
+#include "base/SensitiveData.h"
 
 //
 // Clipboard
@@ -19,6 +20,39 @@ Clipboard::Clipboard()
   close();
 }
 
+Clipboard::~Clipboard()
+{
+  for (auto &item : m_data) {
+    deskflow::wipeString(item);
+  }
+}
+
+void Clipboard::clear()
+{
+  if (open(0)) {
+    empty();
+    close();
+  }
+}
+
+bool Clipboard::safeToShare() const
+{
+  std::scoped_lock lock{m_mutex};
+  bool present = false;
+  for (size_t i = 0; i < std::size(m_data); ++i) {
+    if (!m_added[i]) {
+      continue;
+    }
+    present = true;
+    const auto &item = m_data[i];
+    if (item.find("-----BEGIN ") != std::string::npos && (item.find("PRIVATE KEY-----") != std::string::npos ||
+                                                          item.find("PRIVATE KEY BLOCK-----") != std::string::npos)) {
+      return false;
+    }
+  }
+  return present;
+}
+
 bool Clipboard::empty()
 {
   std::scoped_lock lock{m_mutex};
@@ -29,7 +63,7 @@ bool Clipboard::empty()
 
   // clear all data
   for (int32_t index = 0; index < static_cast<int>(Format::TotalFormats); ++index) {
-    m_data[index] = "";
+    deskflow::wipeString(m_data[index]);
     m_added[index] = false;
   }
 
@@ -56,6 +90,7 @@ void Clipboard::add(Format format, const std::string &data)
   }
 
   const auto formatID = static_cast<int>(format);
+  deskflow::wipeString(m_data[formatID]);
   m_data[formatID] = data;
   m_added[formatID] = true;
 }

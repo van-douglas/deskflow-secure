@@ -45,7 +45,7 @@ The protocol is designed to be:
 └─────────────────┘                      └─────────────────┘
 ```
 
-The protocol operates over a standard TCP connection on port 24800. In protocol versions 1.4 and later, TLS encryption is supported for secure communications.
+The protocol operates over a standard TCP connection on port 24800. Mutual TLS 1.3 is required.
 
 ## Protocol State Machine
 
@@ -221,20 +221,16 @@ Defined in Protocol Limits
 
 <a id="constraint-tls"></a>
 
-### TLS Handshake and Security (Protocol v1.4+)
+### TLS handshake and security
 
-When encryption is enabled, the protocol follows this sequence:
+All Deskflow protocol versions in this build use the same transport policy.
 
-1. Standard TCP connection established
-2. TLS handshake performed over TCP socket
-3. Protocol handshake begins only after TLS session is established
+1. Open a TCP connection. Both peers require TLS 1.3, X25519MLKEM768 key exchange, Ed25519 signatures and either AES-256-GCM or ChaCha20-Poly1305.
+2. Require a current, self-signed Ed25519 certificate and proof of key possession on both sides. Match the full SHA-256 certificate fingerprint against the local pairing database. The client also checks the configured server host and port.
+3. Reject unknown peers before processing any Deskflow packets. The GUI can create a pairing for a subsequent connection after verification on the other machine.
+4. Check the authenticated client's hello against the pinned Deskflow name before creating a client proxy. Enforce local keyboard and clipboard grants throughout the session.
 
-- **Implementation Details**:
-    - The client initiates a standard TCP connection, then the (private) SecureSocket::handleTCPConnected method is called, which begins the TLS handshake
-
-- **Certificate Validation**:
-    - Client implementations **must** validate the server's certificate
-    - The reference implementation checks that the public key is RSA or DSA and that the key length is at least 2048 bits
+See the [pairing and migration guide](../../security/transport-hardening.md).
 
 ### Key Code and Modifier Mapping
 
@@ -500,7 +496,7 @@ For platform-specific implementation details, refer to:
   - Progress tracking
 
 - **Security Features**
-  - TLS/SSL encryption (v1.4+)
+  - Mutual TLS 1.3 with hybrid key exchange
   - Secure input notifications (v1.7+)
   - Input validation and limits
 

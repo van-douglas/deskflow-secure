@@ -85,7 +85,7 @@ protected:
     ClientClipboard() = default;
 
   public:
-    Clipboard m_clipboard;
+    mutable Clipboard m_clipboard;
     uint32_t m_sequenceNumber = 0;
     bool m_dirty = true;
   };

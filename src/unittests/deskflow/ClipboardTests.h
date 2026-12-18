@@ -13,6 +13,7 @@ class ClipboardTests : public QObject
   Q_OBJECT
 private Q_SLOTS:
   void skipUnknownFormats();
+  void privacyFilter();
   // Test are run in order top to bottom
   void initTestCase();
   void basicFunction();

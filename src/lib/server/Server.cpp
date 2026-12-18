@@ -7,6 +7,8 @@
  */
 
 #include "server/Server.h"
+#include "base/SensitiveData.h"
+#include <QScopeGuard>
 
 #include "base/IEventQueue.h"
 #include "base/Log.h"
@@ -63,7 +65,11 @@ Server::Server(ServerConfig &config, PrimaryClient *primaryClient, deskflow::Com
       clipboard.m_clipboard.empty();
       clipboard.m_clipboard.close();
     }
-    clipboard.m_clipboardData = clipboard.m_clipboard.marshall();
+    m_events->addHandler(EventTypes::Timer, &clipboard, [&clipboard](const auto &) {
+      if (!clipboard.fresh()) {
+        clipboard.m_clipboard.clear();
+      }
+    });
   }
 
   // install event handlers
@@ -152,6 +158,12 @@ Server::Server(ServerConfig &config, PrimaryClient *primaryClient, deskflow::Com
 
 Server::~Server()
 {
+  for (auto &clipboard : m_clipboards) {
+    m_events->removeHandler(EventTypes::Timer, &clipboard);
+    if (clipboard.timer) {
+      m_events->deleteTimer(clipboard.timer);
+    }
+  }
   // remove event handlers and timers
   using enum EventTypes;
   m_events->removeHandler(KeyStateKeyDown, m_inputFilter);
@@ -199,7 +211,7 @@ Server::~Server()
 
 size_t Server::getMaximumClipboardSizeBytes() const
 {
-  return m_maximumClipboardSize * 1024;
+  return m_enableClipboard ? m_maximumClipboardSize * 1024 : 0;
 }
 
 bool Server::setConfig(const ServerConfig &config)
@@ -466,7 +478,8 @@ void Server::switchComputer(BaseClientProxy *dst, int32_t x, int32_t y, bool for
 
     // update the primary client's clipboards if we're leaving the
     // primary computer.
-    if (m_active == m_primaryClient && m_enableClipboard) {
+    if (m_active == m_primaryClient && m_enableClipboard && dst->getStream() &&
+        dst->getStream()->peerPermissions().clipboard) {
       for (ClipboardID id = 0; id < kClipboardEnd; ++id) {
         const ClipboardInfo &clipboard = m_clipboards[id];
         if (clipboard.m_clipboardOwner == getName(m_primaryClient)) {
@@ -496,11 +509,10 @@ void Server::switchComputer(BaseClientProxy *dst, int32_t x, int32_t y, bool for
     // enter new computer
     m_active->enter(x, y, m_seqNum, m_primaryClient->getToggleMask(), forScreensaver);
 
-    if (m_enableClipboard) {
+    if (m_enableClipboard && m_maximumClipboardSize > 0) {
       // send the clipboard data to new active computer
       for (ClipboardID id = 0; id < kClipboardEnd; ++id) {
-        // Hackity hackity hack
-        if (m_clipboards[id].m_clipboard.marshall().size() > (m_maximumClipboardSize * 1024)) {
+        if (!m_clipboards[id].fresh() || !m_clipboards[id].m_clipboard.safeToShare()) {
           continue;
         }
         m_active->setClipboard(id, &m_clipboards[id].m_clipboard);
@@ -1198,7 +1210,11 @@ void Server::handleClipboardGrabbed(const Event &event, BaseClientProxy *grabber
     clipboard.m_clipboard.empty();
     clipboard.m_clipboard.close();
   }
-  clipboard.m_clipboardData = clipboard.m_clipboard.marshall();
+  if (clipboard.timer) {
+    m_events->deleteTimer(clipboard.timer);
+  }
+  clipboard.deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+  clipboard.timer = m_events->newOneShotTimer(60.0, &clipboard);
 
   // tell all other computers to take ownership of clipboard.  tell the
   // grabber that it's clipboard isn't dirty.
@@ -1453,27 +1469,26 @@ void Server::onClipboardChanged(const BaseClientProxy *sender, ClipboardID id, u
     return;
   }
 
-  // should be the expected client
-  assert(sender == m_clients.find(clipboard.m_clipboardOwner)->second);
-
-  // get data
-  sender->getClipboard(id, &clipboard.m_clipboard);
-
-  std::string data = clipboard.m_clipboard.marshall();
-  if (data.size() > m_maximumClipboardSize * 1024) {
-    LOG_WARN("not sending clipboard data, exceeds limit: %i KB", m_maximumClipboardSize);
+  if (!m_enableClipboard || !clipboard.fresh() || getName(sender) != clipboard.m_clipboardOwner) {
     return;
   }
 
-  // ignore if data hasn't changed
-  if (data == clipboard.m_clipboardData) {
-    LOG_DEBUG("ignored computer \"%s\" update of clipboard %d (unchanged)", clipboard.m_clipboardOwner.c_str(), id);
+  // get data
+  if (!sender->getClipboard(id, &clipboard.m_clipboard) || !clipboard.m_clipboard.safeToShare()) {
+    clipboard.m_clipboard.clear();
+    return;
+  }
+
+  std::string data = clipboard.m_clipboard.marshall();
+  const auto wipe = qScopeGuard([&] { deskflow::wipeString(data); });
+  if (data.size() > m_maximumClipboardSize * 1024) {
+    clipboard.m_clipboard.clear();
+    LOG_WARN("not sending clipboard data, exceeds limit: %i KB", m_maximumClipboardSize);
     return;
   }
 
   // got new data
   LOG_INFO("computer \"%s\" updated clipboard %d", clipboard.m_clipboardOwner.c_str(), id);
-  clipboard.m_clipboardData = data;
 
   // tell all clients except the sender that the clipboard is dirty
   for (ClientList::const_iterator index = m_clients.begin(); index != m_clients.end(); ++index) {
@@ -1540,7 +1555,6 @@ void Server::onScreensaver(bool activated)
 
 void Server::onKeyDown(KeyID id, KeyModifierMask mask, KeyButton button, const std::string &lang, const char *computers)
 {
-  LOG_VERBOSE("onKeyDown id=%d mask=0x%04x button=0x%04x lang=%s", id, mask, button, lang.c_str());
   assert(m_active != nullptr);
 
   // relay
@@ -1563,7 +1577,6 @@ void Server::onKeyDown(KeyID id, KeyModifierMask mask, KeyButton button, const s
 
 void Server::onKeyUp(KeyID id, KeyModifierMask mask, KeyButton button, const char *computers)
 {
-  LOG_VERBOSE("onKeyUp id=%d mask=0x%04x button=0x%04x", id, mask, button);
   assert(m_active != nullptr);
 
   // relay
@@ -1586,10 +1599,6 @@ void Server::onKeyUp(KeyID id, KeyModifierMask mask, KeyButton button, const cha
 
 void Server::onKeyRepeat(KeyID id, KeyModifierMask mask, int32_t count, KeyButton button, const std::string &lang)
 {
-  LOG(
-      (CLOG_VERBOSE "onKeyRepeat id=%d mask=0x%04x count=%d button=0x%04x lang=\"%s\"", id, mask, count, button,
-       lang.c_str())
-  );
   assert(m_active != nullptr);
 
   // relay

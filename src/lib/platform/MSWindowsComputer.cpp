@@ -309,7 +309,6 @@ void MSWindowsComputer::leave()
     for (KeyButton i = 0; i < IKeyState::s_numButtons; ++i) {
       if (m_keyState->isKeyDown(i)) {
         m_primaryKeyDownList.push_back(i);
-        LOG_VERBOSE("key button %d is down before leaving to another computer", i);
       }
     }
   }
@@ -1011,11 +1010,6 @@ bool MSWindowsComputer::onKey(WPARAM wParam, LPARAM lParam)
 {
   static const KeyModifierMask s_ctrlAlt = KeyModifierControl | KeyModifierAlt;
 
-  LOG_VERBOSE(
-      "event: Key char=%d, vk=0x%02x, nagr=%d, lParam=0x%08x", (wParam & 0xffffu), (wParam >> 16) & 0xffu,
-      (wParam & 0x1000000u) ? 1 : 0, lParam
-  );
-
   // get event info
   KeyButton button = (KeyButton)((lParam & 0x01ff0000) >> 16);
   bool down = ((lParam & 0x80000000u) == 0x00000000u);
@@ -1045,7 +1039,6 @@ bool MSWindowsComputer::onKey(WPARAM wParam, LPARAM lParam)
   if (!down && m_isPrimary && !m_isOnComputer) {
     PrimaryKeyDownList::iterator find = std::find(m_primaryKeyDownList.begin(), m_primaryKeyDownList.end(), button);
     if (find != m_primaryKeyDownList.end()) {
-      LOG_VERBOSE("release key button %d on primary", *find);
       m_hook.setMode(kHOOK_WATCH_JUMP_ZONE);
       fakeLocalKey(*find, false);
       m_primaryKeyDownList.erase(find);

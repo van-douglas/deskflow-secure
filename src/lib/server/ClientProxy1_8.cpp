@@ -7,6 +7,7 @@
 #include "base/Log.h"
 #include "deskflow/KeyboardLayoutManager.h"
 #include "deskflow/ProtocolUtil.h"
+#include "io/IStream.h"
 
 #include "ClientProxy1_8.h"
 
@@ -15,7 +16,9 @@ ClientProxy1_8::ClientProxy1_8(
 )
     : ClientProxy1_7(name, adoptedStream, server, events)
 {
-  synchronizeLanguages();
+  if (getStream()->peerPermissions().keyboard) {
+    synchronizeLanguages();
+  }
 }
 
 void ClientProxy1_8::synchronizeLanguages() const
@@ -32,20 +35,16 @@ void ClientProxy1_8::synchronizeLanguages() const
 
 void ClientProxy1_8::keyDown(KeyID key, KeyModifierMask mask, KeyButton button, const std::string &language)
 {
-  LOG_VERBOSE(
-      "send key down to \"%s\" id=%d, mask=0x%04x, button=0x%04x, layout=%s", getName().c_str(), key, mask, button,
-      language.c_str()
-  );
-  ProtocolUtil::writef(getStream(), kMsgDKeyDown, key, mask, button, &language);
+  if (getStream()->peerPermissions().keyboard) {
+    ProtocolUtil::writef(getStream(), kMsgDKeyDown, key, mask, button, &language);
+  }
 }
 
 void ClientProxy1_8::keyRepeat(
     KeyID key, KeyModifierMask mask, int32_t count, KeyButton button, const std::string &language
 )
 {
-  LOG_VERBOSE(
-      "send key repeat to \"%s\" id=%d, mask=0x%04x, count=%d, button=0x%04x, layout=%s", getName().c_str(), key, mask,
-      count, button, language.c_str()
-  );
-  ProtocolUtil::writef(getStream(), kMsgDKeyRepeat, key, mask, count, button, &language);
+  if (getStream()->peerPermissions().keyboard) {
+    ProtocolUtil::writef(getStream(), kMsgDKeyRepeat, key, mask, count, button, &language);
+  }
 }

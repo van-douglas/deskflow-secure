@@ -29,8 +29,9 @@
 #include "gui/core/CoreProcess.h"
 #include "gui/ipc/DaemonIpcClient.h"
 #include "gui/widgets/LogDock.h"
-#include "net/FingerprintDatabase.h"
+#include "net/PeerTrust.h"
 #include "widgets/StatusBar.h"
+#include <QScopedValueRollback>
 
 #include <QCheckBox>
 #include <QCloseEvent>
@@ -145,24 +146,16 @@ MainWindow::MainWindow()
 
   qDebug().noquote() << "active settings path:" << Settings::settingsPath();
 
-  // Force generation of a certificate on the host
-  if (TlsUtility::isEnabled()) {
-    if (Settings::value(Settings::Security::KeySize).toInt() < 2048) {
-      QMessageBox::information(
-          this, kAppName,
-          tr("Your current TLS key is smaller than the minimum allowed size, A new key 2048-bit key will be generated.")
-      );
-      Settings::setValue(Settings::Security::KeySize, 2048);
-    }
-    if (!TlsUtility::isCertValid()) {
-      generateCertificate();
-    } else {
-      m_fingerprint = {QCryptographicHash::Sha256, TlsUtility::certFingerprint()};
-    }
+  if (!generateCertificate()) {
+    QMessageBox::warning(
+        this, tr("Ed25519 identity required"),
+        tr("Check the system credential store and certificate path. For a legacy or expired certificate, "
+           "back it up and regenerate it in Settings, then pair again.")
+    );
   }
 
   applyConfig();
-  m_statusBar->setSecurityIcon(TlsUtility::isEnabled());
+  m_statusBar->setSecurityIcon(m_fingerprint.isValid());
   restoreWindow();
 
 #ifdef Q_OS_MACOS
@@ -358,18 +351,9 @@ void MainWindow::settingsChanged(const QString &key)
   if (key == Settings::Core::ComputerName)
     updateComputerName();
 
-  if ((key == Settings::Security::Certificate) || (key == Settings::Security::KeySize) ||
-      (key == Settings::Security::TlsEnabled) || (key == Settings::Security::CheckPeers)) {
-    if (TlsUtility::isEnabled()) {
-      if (!TlsUtility::isCertValid()) {
-        qWarning() << tr("invalid certificate, generating a new one");
-        TlsUtility::generateCertificate();
-      }
-      m_fingerprint = {QCryptographicHash::Sha256, TlsUtility::certFingerprint()};
-      updateFingerprintButton();
-    }
+  if (key == Settings::Security::Certificate) {
+    generateCertificate();
     updateSecurityIcon(m_statusBar->securityIconVisible());
-    return;
   }
 }
 
@@ -486,6 +470,13 @@ void MainWindow::openSettings()
 {
   auto dialog = SettingsDialog(this, m_serverConfig);
 
+  connect(&dialog, &SettingsDialog::identityChanged, this, [this] {
+    m_fingerprint = {QCryptographicHash::Sha256, TlsUtility::certFingerprint()};
+    updateFingerprintButton();
+    if (m_coreProcess.isStarted()) {
+      m_coreProcess.restart();
+    }
+  });
   connect(&dialog, &SettingsDialog::requestRemoveAllSettings, this, &MainWindow::clearSettings, Qt::UniqueConnection);
   if (dialog.exec() == QDialog::Accepted) {
     Settings::save();
@@ -606,7 +597,7 @@ void MainWindow::updateSecurityIcon(bool visible)
   m_statusBar->setSecurityIconVisible(visible);
   if (!visible)
     return;
-  m_statusBar->setSecurityIcon(TlsUtility::isEnabled());
+  m_statusBar->setSecurityIcon(m_fingerprint.isValid());
 }
 
 void MainWindow::updateNetworkInfo()
@@ -865,53 +856,46 @@ void MainWindow::handleMissingKeyboardLayouts(const QString &layouts)
 
 void MainWindow::handlePeerFingerprint(const QString &fingerprint, quint64 generation)
 {
-  const auto sha256Text = QString(fingerprint).remove(':');
-  const Fingerprint sha256 = {QCryptographicHash::Sha256, QByteArray::fromHex(sha256Text.toLatin1())};
-
+  if (m_pairing || !m_fingerprint.isValid() || !m_coreProcess.isCurrentIpcSession(generation)) {
+    return;
+  }
+  const QScopedValueRollback<bool> pairing(m_pairing, true);
   const bool isClient = m_coreProcess.mode() == CoreMode::Client;
-  if ((isClient && m_checkedServers.contains(sha256Text)) || (!isClient && m_checkedClients.contains(sha256Text))) {
-    qDebug("ignoring fingerprint, already handled");
+  const auto digest = fingerprint.left(64).toUpper();
+  const auto endpoint = QString::fromUtf8(QByteArray::fromHex(fingerprint.mid(65).toLatin1()));
+  if ((isClient && endpoint.isEmpty()) || (!isClient && !endpoint.isEmpty()) ||
+      (!isClient && m_pairingDeclined.isValid() && m_pairingDeclined.elapsed() < 30000)) {
     return;
   }
-
-  FingerprintDatabase db;
-  db.read(trustedFingerprintDatabase());
-
-  if (db.isTrusted(sha256)) {
-    qDebug("fingerprint is trusted");
+  const auto path = trustedFingerprintDatabase() + ".paired.json";
+  deskflow::PeerTrust db;
+  if (!db.load(path) || db.lookup(digest, endpoint)) {
     return;
   }
-
-  if (isClient) {
-    m_checkedServers.append(sha256Text);
-  } else {
-    m_checkedClients.append(sha256Text);
-  }
-
-  auto mode = isClient ? FingerprintDialogMode::Client : FingerprintDialogMode::Server;
-  FingerprintDialog fingerprintDialog(this, m_fingerprint, mode, sha256);
-
-  const bool accepted = fingerprintDialog.exec() == QDialog::Accepted;
+  const Fingerprint peer{QCryptographicHash::Sha256, QByteArray::fromHex(digest.toLatin1())};
+  const auto mode = isClient ? FingerprintDialogMode::Client : FingerprintDialogMode::Server;
+  FingerprintDialog dialog(this, m_fingerprint, mode, peer, endpoint);
+  const bool accepted = dialog.exec() == QDialog::Accepted;
   if (!m_coreProcess.isCurrentIpcSession(generation) || isClient != (m_coreProcess.mode() == CoreMode::Client)) {
-    (isClient ? m_checkedServers : m_checkedClients).removeAll(sha256Text);
     return;
   }
-  if (!accepted && isClient) {
-    m_coreProcess.stop();
-  }
-  if (accepted) {
-    db.addTrusted(sha256);
-    if (!db.write(trustedFingerprintDatabase())) {
-      qCritical().noquote() << "unable to write fingerprint to db:" << trustedFingerprintDatabase();
-      m_coreProcess.stop();
-      return;
-    }
+  if (!accepted) {
     if (isClient) {
-      m_checkedServers.removeAll(sha256Text);
-      m_coreProcess.restart();
+      m_coreProcess.stop();
     } else {
-      m_checkedClients.removeAll(sha256Text);
+      m_pairingDeclined.start();
     }
+    return;
+  }
+  if (!db.load(path) || !db.pair(digest, dialog.permissions()) || !db.save(path)) {
+    QMessageBox::warning(
+        this, tr("Pairing failed"),
+        tr("Check the pairing file. To change a machine's certificate or name, forget its old pairing first.")
+    );
+    return;
+  }
+  if (isClient) {
+    m_coreProcess.restart();
   }
 }
 
@@ -1050,7 +1034,7 @@ void MainWindow::coreConnectionStateChanged(ConnectionState state)
 
 void MainWindow::updateFingerprintButton()
 {
-  m_statusBar->setBtnFingerprintVisible(TlsUtility::isEnabled() && !m_fingerprint.data.isEmpty());
+  m_statusBar->setBtnFingerprintVisible(m_fingerprint.isValid());
 }
 
 void MainWindow::hide()
@@ -1243,6 +1227,7 @@ QString MainWindow::trustedFingerprintDatabase() const
 
 bool MainWindow::generateCertificate()
 {
+  m_fingerprint = {};
   const auto certificate = Settings::value(Settings::Security::Certificate).toString();
   if (!QFile::exists(certificate) && !TlsUtility::generateCertificate()) {
     return false;
@@ -1250,7 +1235,7 @@ bool MainWindow::generateCertificate()
 
   m_fingerprint = {QCryptographicHash::Sha256, TlsUtility::certFingerprint()};
   updateFingerprintButton();
-  return true;
+  return m_fingerprint.isValid();
 }
 
 void MainWindow::serverClientsChanged(const QStringList &clients)

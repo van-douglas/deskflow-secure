@@ -575,13 +575,7 @@
           </sizepolicy>
          </property>
          <property name="title">
-          <string>Enable TLS Encryption</string>
-         </property>
-         <property name="checkable">
-          <bool>true</bool>
-         </property>
-         <property name="checked">
-          <bool>false</bool>
+          <string>Mutual TLS 1.3 · Ed25519 · X25519MLKEM768</string>
          </property>
          <layout class="QVBoxLayout" name="_11">
           <item>
@@ -654,30 +648,10 @@
              <number>0</number>
             </property>
             <item>
-             <widget class="QLabel" name="lblTlsKeyLength">
-              <property name="sizePolicy">
-               <sizepolicy hsizetype="Preferred" vsizetype="Fixed">
-                <horstretch>0</horstretch>
-                <verstretch>0</verstretch>
-               </sizepolicy>
-              </property>
+             <widget class="QPushButton" name="btnRevoke">
               <property name="text">
-               <string>Key length</string>
+               <string>Forget a paired machine</string>
               </property>
-             </widget>
-            </item>
-            <item>
-             <widget class="QComboBox" name="comboTlsKeyLength">
-              <item>
-               <property name="text">
-                <string notr="true">2048</string>
-               </property>
-              </item>
-              <item>
-               <property name="text">
-                <string notr="true">4096</string>
-               </property>
-              </item>
              </widget>
             </item>
             <item>
@@ -704,13 +678,6 @@
              </widget>
             </item>
            </layout>
-          </item>
-          <item>
-           <widget class="QCheckBox" name="cbRequireClientCert">
-            <property name="text">
-             <string>Require client certificates</string>
-            </property>
-           </widget>
           </item>
           <item>
            <spacer name="verticalSpacer_2">

@@ -21,7 +21,7 @@ class EiClipboard : public IClipboard
 {
 public:
   explicit EiClipboard(ClipboardID id);
-  ~EiClipboard() override = default;
+  ~EiClipboard() override;
 
   //! Get clipboard ID
   ClipboardID getID() const

@@ -7,6 +7,8 @@
  */
 
 #include "client/Client.h"
+#include "base/SensitiveData.h"
+#include <QScopeGuard>
 
 #include "arch/Arch.h"
 #include "base/IEventQueue.h"
@@ -60,8 +62,7 @@ Client::Client(
       m_serverAddress(address),
       m_socketFactory(socketFactory),
       m_computer(computer),
-      m_events(events),
-      m_useSecureNetwork(Settings::value(Settings::Security::TlsEnabled).toBool())
+      m_events(events)
 {
   assert(m_socketFactory != nullptr);
   assert(m_computer != nullptr);
@@ -98,8 +99,6 @@ void Client::connect(size_t addressIndex)
     return;
   }
 
-  auto securityLevel = m_useSecureNetwork ? SecurityLevel::PeerAuth : SecurityLevel::PlainText;
-
   try {
     // resolve the server hostname.  do this every time we connect
     // in case we couldn't resolve the address earlier or the address
@@ -119,7 +118,7 @@ void Client::connect(size_t addressIndex)
     }
 
     // create the socket
-    IDataSocket *socket = m_socketFactory->create(ARCH->getAddrFamily(m_serverAddress.getAddress()), securityLevel);
+    IDataSocket *socket = m_socketFactory->create(ARCH->getAddrFamily(m_serverAddress.getAddress()));
     bindNetworkInterface(socket);
 
     // filter socket messages, including a packetizing filter
@@ -193,7 +192,7 @@ NetworkAddress Client::getServerAddress() const
 
 size_t Client::getMaximumClipboardReceiveSizeBytes() const
 {
-  return m_maximumClipboardSize * 1024;
+  return m_enableClipboard ? m_maximumClipboardSize * 1024 : 0;
 }
 
 void *Client::getEventTarget() const
@@ -225,7 +224,7 @@ void Client::enter(int32_t xAbs, int32_t yAbs, uint32_t, KeyModifierMask mask, b
     LOG_VERBOSE("using relative restore position: %d,%d", xAbs, yAbs);
   }
   m_computer->mouseMove(xAbs, yAbs);
-  m_computer->enter(mask);
+  m_computer->enter(m_stream && m_stream->peerPermissions().keyboard ? mask : 0);
 }
 
 bool Client::leave()
@@ -251,6 +250,9 @@ bool Client::leave()
 
 void Client::setClipboard(ClipboardID id, const IClipboard *clipboard)
 {
+  if (!m_enableClipboard || id >= kClipboardEnd) {
+    return;
+  }
   m_computer->setClipboard(id, clipboard);
   m_ownClipboard[id] = false;
   m_sentClipboard[id] = false;
@@ -258,6 +260,9 @@ void Client::setClipboard(ClipboardID id, const IClipboard *clipboard)
 
 void Client::grabClipboard(ClipboardID id)
 {
+  if (!m_enableClipboard || id >= kClipboardEnd) {
+    return;
+  }
   m_computer->grabClipboard(id);
   m_ownClipboard[id] = false;
   m_sentClipboard[id] = false;
@@ -270,17 +275,23 @@ void Client::setClipboardDirty(ClipboardID, bool)
 
 void Client::keyDown(KeyID id, KeyModifierMask mask, KeyButton button, const std::string &lang)
 {
-  m_computer->keyDown(id, mask, button, lang);
+  if (m_stream && m_stream->peerPermissions().keyboard) {
+    m_computer->keyDown(id, mask, button, lang);
+  }
 }
 
 void Client::keyRepeat(KeyID id, KeyModifierMask mask, int32_t count, KeyButton button, const std::string &lang)
 {
-  m_computer->keyRepeat(id, mask, count, button, lang);
+  if (m_stream && m_stream->peerPermissions().keyboard) {
+    m_computer->keyRepeat(id, mask, count, button, lang);
+  }
 }
 
 void Client::keyUp(KeyID id, KeyModifierMask mask, KeyButton button)
 {
-  m_computer->keyUp(id, mask, button);
+  if (m_stream && m_stream->peerPermissions().keyboard) {
+    m_computer->keyUp(id, mask, button);
+  }
 }
 
 void Client::mouseDown(ButtonID id)
@@ -317,6 +328,7 @@ void Client::resetOptions()
 {
   m_relativeMouseMoves = false;
   m_hasRelativeRestorePosition = false;
+  m_enableClipboard = false;
   m_computer->resetOptions();
 }
 
@@ -327,28 +339,19 @@ void Client::setOptions(const OptionsList &options)
     return;
   }
 
-  for (auto index = options.begin(); index != options.end(); ++index) {
-    const OptionID id = *index;
+  auto allowed = options;
+  for (size_t i = 0; i < allowed.size(); i += 2) {
+    const auto id = allowed[i];
+    auto &value = allowed[i + 1];
     if (id == kOptionClipboardSharing) {
-      index++;
-      if (index != options.end()) {
-        if (!*index) {
-          LOG_INFO("clipboard sharing disabled by server");
-        }
-        m_enableClipboard = *index;
-      }
+      m_enableClipboard = value && m_stream && m_stream->peerPermissions().clipboard;
+      value = m_enableClipboard;
     } else if (id == kOptionClipboardSharingSize) {
-      index++;
-      if (index != options.end()) {
-        m_maximumClipboardSize = *index;
-      }
+      m_maximumClipboardSize = value;
     } else if (id == kOptionRelativeMouseMoves) {
-      index++;
-      if (index != options.end()) {
-        m_relativeMouseMoves = (*index != 0);
-        if (m_relativeMouseMoves && m_ready && !m_hasRelativeRestorePosition) {
-          saveRelativeRestorePosition();
-        }
+      m_relativeMouseMoves = value != 0;
+      if (m_relativeMouseMoves && m_ready && !m_hasRelativeRestorePosition) {
+        saveRelativeRestorePosition();
       }
     }
   }
@@ -358,7 +361,7 @@ void Client::setOptions(const OptionsList &options)
     LOG_INFO("clipboard sharing is disabled because the server set the maximum clipboard size to 0");
   }
 
-  m_computer->setOptions(options);
+  m_computer->setOptions(allowed);
 }
 
 void Client::saveRelativeRestorePosition()
@@ -387,12 +390,16 @@ void Client::sendClipboard(ClipboardID id)
   if (clipboard.open(m_timeClipboard[id])) {
     clipboard.close();
   }
-  m_computer->getClipboard(id, &clipboard);
+  if (std::chrono::steady_clock::now() >= m_clipboardDeadline[id] || !m_computer->getClipboard(id, &clipboard) ||
+      !clipboard.safeToShare()) {
+    return;
+  }
 
   // check time
   if (m_timeClipboard[id] == 0 || clipboard.getTime() != m_timeClipboard[id]) {
     // marshall the data
     std::string data = clipboard.marshall();
+    const auto wipe = qScopeGuard([&] { deskflow::wipeString(data); });
     if (data.size() >= m_maximumClipboardSize * 1024) {
       LOG_WARN("not sending clipboard data, exceeds limit: %zu KB", m_maximumClipboardSize);
       return;
@@ -401,9 +408,8 @@ void Client::sendClipboard(ClipboardID id)
     // save new time
     m_timeClipboard[id] = clipboard.getTime();
     // save and send data if different or not yet sent
-    if (!m_sentClipboard[id] || data != m_dataClipboard[id]) {
+    if (!m_sentClipboard[id] || clipboard.getTime() != 0) {
       m_sentClipboard[id] = true;
-      m_dataClipboard[id] = data;
       m_server->onClipboardChanged(id, &clipboard);
     }
   }
@@ -426,15 +432,9 @@ void Client::setupConnecting()
 {
   assert(m_stream != nullptr);
 
-  if (Settings::value(Settings::Security::TlsEnabled).toBool()) {
-    m_events->addHandler(EventTypes::DataSocketSecureConnected, m_stream->getEventTarget(), [this](const auto &) {
-      handleConnected();
-    });
-  } else {
-    m_events->addHandler(EventTypes::DataSocketConnected, m_stream->getEventTarget(), [this](const auto &) {
-      handleConnected();
-    });
-  }
+  m_events->addHandler(EventTypes::DataSocketSecureConnected, m_stream->getEventTarget(), [this](const auto &) {
+    handleConnected();
+  });
   m_events->addHandler(EventTypes::DataSocketConnectionFailed, m_stream->getEventTarget(), [this](const auto &e) {
     handleConnectionFailed(e);
   });
@@ -517,7 +517,6 @@ void Client::cleanup()
 void Client::cleanupConnecting()
 {
   if (m_stream != nullptr) {
-    m_events->removeHandler(EventTypes::DataSocketConnected, m_stream->getEventTarget());
     m_events->removeHandler(EventTypes::DataSocketSecureConnected, m_stream->getEventTarget());
     m_events->removeHandler(EventTypes::DataSocketConnectionFailed, m_stream->getEventTarget());
   }
@@ -572,6 +571,7 @@ void Client::handleConnected()
   cleanupConnecting();
   setupConnection();
 
+  m_enableClipboard = false;
   // reset clipboard state
   for (ClipboardID id = 0; id < kClipboardEnd; ++id) {
     m_ownClipboard[id] = false;
@@ -653,6 +653,7 @@ void Client::handleClipboardGrabbed(const Event &event)
   m_server->onGrabClipboard(info->m_id);
 
   // we now own the clipboard and it has not been sent to the server
+  m_clipboardDeadline[info->m_id] = std::chrono::steady_clock::now() + std::chrono::seconds(60);
   m_ownClipboard[info->m_id] = true;
   m_sentClipboard[info->m_id] = false;
   m_timeClipboard[info->m_id] = 0;

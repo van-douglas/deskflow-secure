@@ -8,9 +8,11 @@
 
 #include "deskflow/ProtocolUtil.h"
 #include "base/Log.h"
+#include "base/SensitiveData.h"
 #include "deskflow/DeskflowException.h"
 #include "deskflow/ProtocolTypes.h"
 #include "io/IStream.h"
+#include <QScopeGuard>
 #include <array>
 #include <iterator>
 
@@ -72,7 +74,6 @@ void ProtocolUtil::writef(deskflow::IStream *stream, const char *fmt, ...)
 {
   assert(stream != nullptr);
   assert(fmt != nullptr);
-  LOG_VERBOSE("writef(%s)", fmt);
 
   va_list args;
   va_start(args, fmt);
@@ -88,7 +89,6 @@ bool ProtocolUtil::readf(deskflow::IStream *stream, const char *fmt, ...)
   bool result = false;
 
   if (stream && fmt) {
-    LOG_VERBOSE("readf(%s)", fmt);
     va_list args;
     va_start(args, fmt);
     try {
@@ -117,6 +117,8 @@ void ProtocolUtil::vwritef(deskflow::IStream *stream, const char *fmt, uint32_t 
 
   // fill buffer
   std::vector<uint8_t> Buffer;
+  Buffer.reserve(size);
+  const auto wipe = qScopeGuard([&] { deskflow::wipeBytes(Buffer.data(), Buffer.size()); });
   writef(Buffer, fmt, args);
 
   try {
@@ -442,7 +444,6 @@ uint8_t ProtocolUtil::read1ByteInt(deskflow::IStream *stream)
   read(stream, buffer.data(), BufferSize);
 
   uint8_t Result = buffer[0];
-  LOG_VERBOSE("readf: read 1 byte integer: %d (0x%x)", Result, Result);
 
   return Result;
 }
@@ -454,7 +455,6 @@ uint16_t ProtocolUtil::read2BytesInt(deskflow::IStream *stream)
   read(stream, buffer.data(), BufferSize);
 
   auto Result = static_cast<uint16_t>((static_cast<uint16_t>(buffer[0]) << 8) | static_cast<uint16_t>(buffer[1]));
-  LOG_VERBOSE("readf: read 2 byte integer: %d (0x%x)", Result, Result);
 
   return Result;
 }
@@ -467,8 +467,6 @@ uint32_t ProtocolUtil::read4BytesInt(deskflow::IStream *stream)
 
   uint32_t Result = (static_cast<uint32_t>(buffer[0]) << 24) | (static_cast<uint32_t>(buffer[1]) << 16) |
                     (static_cast<uint32_t>(buffer[2]) << 8) | (static_cast<uint32_t>(buffer[3]));
-
-  LOG_VERBOSE("readf: read 4 byte integer: %d (0x%x)", Result, Result);
 
   return Result;
 }

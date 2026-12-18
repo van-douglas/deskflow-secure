@@ -1347,7 +1347,6 @@ void XWindowsComputer::handleSystemEvent(const Event &event)
 
 void XWindowsComputer::onKeyPress(XKeyEvent &xkey)
 {
-  LOG_VERBOSE("event: KeyPress code=%d, state=0x%04x", xkey.keycode, xkey.state);
   const KeyModifierMask mask = m_keyState->mapModifiersFromX(xkey.state);
   KeyID key = mapKeyFromX(&xkey);
   if (key != kKeyNone) {
@@ -1368,7 +1367,6 @@ void XWindowsComputer::onKeyPress(XKeyEvent &xkey)
       keycode = static_cast<KeyButton>(m_lastKeycode);
       if (keycode == 0) {
         // no keycode
-        LOG_VERBOSE("event: KeyPress no keycode");
         return;
       }
     }
@@ -1402,14 +1400,12 @@ void XWindowsComputer::onKeyRelease(XKeyEvent &xkey, bool isRepeat)
     auto keycode = static_cast<KeyButton>(xkey.keycode);
     if (!isRepeat) {
       // no press event follows so it's a plain release
-      LOG_VERBOSE("event: KeyRelease code=%d, state=0x%04x", keycode, xkey.state);
       m_keyState->sendKeyEvent(getEventTarget(), false, false, key, mask, 1, keycode);
     } else {
       // found a press event following so it's a repeat.
       // we could attempt to count the already queued
       // repeats but we'll just send a repeat of 1.
       // note that we discard the press event.
-      LOG_VERBOSE("event: repeat code=%d, state=0x%04x", keycode, xkey.state);
       m_keyState->sendKeyEvent(getEventTarget(), false, true, key, mask, 1, keycode);
     }
   }
@@ -1730,11 +1726,8 @@ KeyID XWindowsComputer::mapKeyFromX(XKeyEvent *event) const
     XLookupString(event, dummy, 0, &keysym, nullptr);
   }
 
-  LOG_VERBOSE("mapped code=%d to keysym=0x%04x", event->keycode, keysym);
-
   // convert key
   KeyID result = XDGKeyUtil::mapKeySymToKeyID(keysym);
-  LOG_VERBOSE("mapped keysym=0x%04x to keyID=%d", keysym, result);
   return result;
 }
 

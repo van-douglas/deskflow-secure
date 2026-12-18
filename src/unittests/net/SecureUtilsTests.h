@@ -11,6 +11,10 @@ class SecureUtilsTests : public QObject
   Q_OBJECT
 private Q_SLOTS:
   void privateKeyPermissions();
+  void handshake_data();
+  void handshake();
+  void pairAndRevoke();
+  void systemIdentity();
   void checkHex();
   void checkArt();
 };

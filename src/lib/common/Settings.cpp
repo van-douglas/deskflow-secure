@@ -345,9 +345,6 @@ QVariant Settings::defaultValue(const QString &key)
   if (key == Security::Certificate)
     return QStringLiteral("%1/%2.pem").arg(Settings::tlsDir(), kAppId);
 
-  if (key == Security::KeySize)
-    return 2048;
-
   if (key == Log::File)
     return QStringLiteral("%1/%2.log").arg(QDir::homePath(), kAppId);
 

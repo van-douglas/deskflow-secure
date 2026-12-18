@@ -35,6 +35,10 @@ public:
   // IStream overrides
   // These all just forward to the underlying stream except getEventTarget.
   // Override as necessary.  getEventTarget returns a pointer to this.
+  const deskflow::PeerPermissions &peerPermissions() const override
+  {
+    return m_stream->peerPermissions();
+  }
   void close() override;
   uint32_t read(void *buffer, uint32_t n) override;
   void write(const void *buffer, uint32_t n) override;

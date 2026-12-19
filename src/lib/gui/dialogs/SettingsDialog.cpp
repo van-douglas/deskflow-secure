@@ -17,7 +17,7 @@
 #include "gui/core/NetworkMonitor.h"
 #include "gui/widgets/SettingsDialogButtonBox.h"
 
-#include "net/PeerTrust.h"
+#include "gui/PairingRequest.h"
 #include <QComboBox>
 #include <QDir>
 #include <QFileDialog>
@@ -166,9 +166,8 @@ void SettingsDialog::regenCertificates()
 void SettingsDialog::revokePeer()
 {
   const bool client = Settings::value(Settings::Core::CoreMode) == Settings::CoreMode::Client;
-  const auto path = (client ? Settings::tlsTrustedServersDb() : Settings::tlsTrustedClientsDb()) + ".paired.json";
   deskflow::PeerTrust db;
-  if (!db.load(path) || db.peers().isEmpty()) {
+  if (!deskflow::loadPairings(!client, db) || db.peers().isEmpty()) {
     QMessageBox::information(this, tr("Pairing"), tr("No readable pairings for the current mode."));
     return;
   }
@@ -184,11 +183,12 @@ void SettingsDialog::revokePeer()
     return;
   }
   const auto key = db.peers().keys().at(index);
-  if (!db.load(path) || !db.revoke(key) || !db.save(path)) {
-    QMessageBox::warning(this, tr("Pairing"), tr("Could not revoke access."));
-    return;
-  }
-  Q_EMIT identityChanged();
+  deskflow::gui::changePairing(this, !client, key, {}, db.revision(), [this](QString error) {
+    if (!error.isEmpty())
+      QMessageBox::warning(this, tr("Could not revoke access"), error);
+    else
+      Q_EMIT identityChanged();
+  });
 }
 
 void SettingsDialog::browseCertificatePath()

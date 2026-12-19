@@ -4,7 +4,10 @@
 #include "PolicyFile.h"
 #include "common/LinuxNetworkPrivate.h"
 
+#include <functional>
+#include <memory>
 #include <polkit/polkit.h>
+#include <set>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -17,6 +20,14 @@ constexpr auto xml = R"xml(
   <interface name="org.deskflow.NetworkSetup1">
     <method name="Install">
       <arg type="s" name="policy" direction="in"/>
+      <arg type="s" name="previousRevision" direction="in"/>
+    </method>
+    <method name="ChangePairing">
+      <arg type="b" name="clients" direction="in"/>
+      <arg type="s" name="fingerprint" direction="in"/>
+      <arg type="s" name="identity" direction="in"/>
+      <arg type="b" name="keyboard" direction="in"/>
+      <arg type="b" name="clipboard" direction="in"/>
       <arg type="s" name="previousRevision" direction="in"/>
     </method>
   </interface>
@@ -37,50 +48,12 @@ std::optional<uid_t> senderUid(GDBusConnection *bus, const char *sender)
   return uid;
 }
 
-Result authorize(GDBusConnection *bus, const char *sender, GVariant *args)
-{
-  if (g_variant_get_size(args) > 8192 + 128)
-    return Result::Invalid;
-  const char *data, *revision;
-  g_variant_get(args, "(&s&s)", &data, &revision);
-  const QByteArray expected(revision);
-  const auto policy = validate(data);
-  if (!policy || (!expected.isEmpty() && expected.size() != 64))
-    return Result::Invalid;
-  const auto uid = senderUid(bus, sender);
-  if (!uid)
-    return Result::Denied;
+// Never block the service on a password prompt. Reductions and revocations
+// must still run, including while a grant for the same user is pending.
+std::set<uid_t> pending;
 
-  g_autoptr(PolkitAuthority) authority = polkit_authority_get_sync(nullptr, nullptr);
-  if (!authority)
-    return Result::Unavailable;
-  g_autoptr(PolkitSubject) subject = polkit_system_bus_name_new(sender);
-  g_autoptr(PolkitDetails) details = polkit_details_new();
-  const auto prompt = QStringLiteral("Authorize Deskflow network access for user %1?\n%2 on %3, TCP port %4\n%5 %6\n%7")
-                          .arg(*uid)
-                          .arg(policy->address, QString::fromLatin1(policy->device))
-                          .arg(policy->port)
-                          .arg(
-                              policy->incoming.isEmpty() ? "Connect to" : "Accept from",
-                              (policy->incoming + policy->outgoing).join(", "),
-                              expected.isEmpty() ? "Create a new policy." : "Replace all previous network permissions."
-                          );
-  polkit_details_insert(details, "polkit.message", prompt.toUtf8().constData());
-  g_autoptr(PolkitAuthorizationResult) decision = polkit_authority_check_authorization_sync(
-      authority, subject, action, details, POLKIT_CHECK_AUTHORIZATION_FLAGS_ALLOW_USER_INTERACTION, nullptr, nullptr
-  );
-  // Check the same unique connection after the user has finished authenticating.
-  if (!decision || !polkit_authorization_result_get_is_authorized(decision) || senderUid(bus, sender) != uid)
-    return Result::Denied;
-  return install(*uid, *policy, expected);
-}
-
-void handle(
-    GDBusConnection *bus, const char *sender, const char *, const char *, const char *name, GVariant *args,
-    GDBusMethodInvocation *request, gpointer
-)
+void reply(GDBusMethodInvocation *request, Result result)
 {
-  const auto result = g_str_equal(name, method) ? authorize(bus, sender, args) : Result::Invalid;
   if (result == Result::Saved) {
     g_dbus_method_invocation_return_value(request, nullptr);
     return;
@@ -95,6 +68,94 @@ void handle(
   else if (result == Result::Unavailable)
     error = "org.deskflow.NetworkSetup1.Unavailable";
   g_dbus_method_invocation_return_dbus_error(request, error, "Network policy was not installed.");
+}
+
+struct Approval
+{
+  GDBusMethodInvocation *request;
+  uid_t uid;
+  std::function<Result()> commit;
+};
+
+void authorized(GObject *source, GAsyncResult *result, gpointer data)
+{
+  std::unique_ptr<Approval> approval(static_cast<Approval *>(data));
+  pending.erase(approval->uid);
+  auto *request = approval->request;
+  g_autoptr(PolkitAuthorizationResult) decision =
+      polkit_authority_check_authorization_finish(POLKIT_AUTHORITY(source), result, nullptr);
+  const auto sender = g_dbus_method_invocation_get_sender(request);
+  if (!decision || !polkit_authorization_result_get_is_authorized(decision) ||
+      senderUid(g_dbus_method_invocation_get_connection(request), sender) != approval->uid)
+    return reply(request, Result::Denied);
+  reply(request, approval->commit());
+}
+
+void authorize(
+    GDBusMethodInvocation *request, uid_t uid, const char *id, const QString &prompt, std::function<Result()> commit
+)
+{
+  if (pending.size() >= 32 || pending.contains(uid))
+    return reply(request, Result::Unavailable);
+  g_autoptr(PolkitAuthority) authority = polkit_authority_get_sync(nullptr, nullptr);
+  if (!authority)
+    return reply(request, Result::Unavailable);
+  const auto sender = g_dbus_method_invocation_get_sender(request);
+  g_autoptr(PolkitSubject) subject = polkit_system_bus_name_new(sender);
+  g_autoptr(PolkitDetails) details = polkit_details_new();
+  polkit_details_insert(details, "polkit.message", prompt.toUtf8().constData());
+  pending.insert(uid);
+  polkit_authority_check_authorization(
+      authority, subject, id, details, POLKIT_CHECK_AUTHORIZATION_FLAGS_ALLOW_USER_INTERACTION, nullptr, authorized,
+      new Approval{request, uid, std::move(commit)}
+  );
+}
+
+void handle(
+    GDBusConnection *bus, const char *sender, const char *, const char *, const char *name, GVariant *args,
+    GDBusMethodInvocation *request, gpointer
+)
+{
+  if (g_variant_get_size(args) > 8192 + 128)
+    return reply(request, Result::Invalid);
+  const auto account = senderUid(bus, sender);
+  if (!account || *account == static_cast<uid_t>(-1))
+    return reply(request, Result::Denied);
+  const uid_t uid = *account;
+  if (g_str_equal(name, pairingMethod)) {
+    const char *digest, *identity, *revision;
+    gboolean clients, keyboard, clipboard;
+    g_variant_get(args, "(b&s&sbb&s)", &clients, &digest, &identity, &keyboard, &clipboard, &revision);
+    const PairingChange change{
+        bool(clients), QString::fromUtf8(digest), {identity, bool(keyboard), bool(clipboard)}, revision
+    };
+    deskflow::PeerTrust updated;
+    QString prompt;
+    const auto result = change.prepare(uid, updated, prompt);
+    if (result == Result::Saved)
+      return reply(request, change.commit(uid, updated));
+    if (result != Result::NeedsApproval)
+      return reply(request, result);
+    return authorize(request, uid, pairingAction, prompt, [=] { return change.commit(uid, updated); });
+  }
+  if (!g_str_equal(name, method))
+    return reply(request, Result::Invalid);
+  const char *data, *revision;
+  g_variant_get(args, "(&s&s)", &data, &revision);
+  const QByteArray expected(revision);
+  const auto policy = validate(data);
+  if (!policy || (!expected.isEmpty() && expected.size() != 64))
+    return reply(request, Result::Invalid);
+  const auto prompt = QStringLiteral("Authorize Deskflow network access for user %1?\n%2 on %3, TCP port %4\n%5 %6\n%7")
+                          .arg(uid)
+                          .arg(policy->address, QString::fromLatin1(policy->device))
+                          .arg(policy->port)
+                          .arg(
+                              policy->incoming.isEmpty() ? "Connect to" : "Accept from",
+                              (policy->incoming + policy->outgoing).join(", "),
+                              expected.isEmpty() ? "Create a new policy." : "Replace all previous network permissions."
+                          );
+  authorize(request, uid, action, prompt, [=] { return install(uid, *policy, expected); });
 }
 } // namespace
 
@@ -116,10 +177,12 @@ int main()
       bus, service, G_BUS_NAME_OWNER_FLAGS_DO_NOT_QUEUE, nullptr,
       [](GDBusConnection *, const char *, gpointer l) { g_main_loop_quit(static_cast<GMainLoop *>(l)); }, loop, nullptr
   );
-  // Single-threaded dispatch serializes requests. The timeout runs only between calls.
+  // Keep outstanding D-Bus invocations alive until Polkit returns.
   g_timeout_add_seconds(
       30,
       [](gpointer l) -> gboolean {
+        if (!pending.empty())
+          return G_SOURCE_CONTINUE;
         g_main_loop_quit(static_cast<GMainLoop *>(l));
         return G_SOURCE_REMOVE;
       },

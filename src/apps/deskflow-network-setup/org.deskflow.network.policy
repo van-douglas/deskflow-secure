@@ -14,4 +14,13 @@
       <allow_active>auth_admin</allow_active>
     </defaults>
   </action>
+  <action id="org.deskflow.network.pair">
+    <description>Authorize a Deskflow pairing or additional permissions</description>
+    <message>Administrator authentication is required to grant a Deskflow peer access.</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+  </action>
 </policyconfig>

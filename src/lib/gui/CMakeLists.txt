@@ -42,6 +42,12 @@ add_library(${target} STATIC
   ipc/CoreIpcClient.h
 )
 target_link_libraries(${target} PUBLIC common net)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  target_sources(${target} PRIVATE PairingRequest.cpp)
+  target_link_libraries(${target} PRIVATE Qt6::DBus)
+else()
+  target_sources(${target} PRIVATE LocalPairings.cpp)
+endif()
 if(BUILD_GTK_GUI)
   return()
 endif()

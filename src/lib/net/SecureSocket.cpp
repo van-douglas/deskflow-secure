@@ -27,6 +27,9 @@
 #include <memory>
 #include <openssl/err.h>
 #include <openssl/ssl.h>
+#ifdef Q_OS_LINUX
+#include <sys/socket.h>
+#endif
 
 //
 // SecureSocket
@@ -90,7 +93,12 @@ ISocketMultiplexerJob *SecureSocket::newJob()
   // may poll a connected socket. TCP connection establishment still needs a job.
   if (isConnected() && !isSecureReady())
     return nullptr;
-  return TCPSocket::newJob();
+  auto *job = TCPSocket::newJob();
+#ifdef Q_OS_LINUX
+  if (job && isSecureReady())
+    job->checkWhileIdle = true;
+#endif
+  return job;
 }
 
 void SecureSocket::secureConnect()
@@ -393,7 +401,7 @@ int SecureSocket::secureAccept(int socket)
 
   // If not fatal and no retry, state is good
   if (retry == 0) {
-    if (!verifyCertFingerprint(Settings::tlsTrustedClientsDb())) {
+    if (!verifyCertFingerprint(true)) {
       disconnect();
       return -1; // Fail
     }
@@ -458,7 +466,7 @@ int SecureSocket::secureConnect(int socket)
     return 0;
   }
 
-  if (verifyCertFingerprint(Settings::tlsTrustedServersDb())) {
+  if (verifyCertFingerprint(false)) {
     LOG_INFO("connected to secure socket");
     if (!showCertificate()) {
       disconnect();
@@ -580,7 +588,21 @@ void SecureSocket::disconnect()
   sendEvent(StreamInputShutdown);
 }
 
-bool SecureSocket::verifyCertFingerprint(const QString &path)
+#ifdef Q_OS_LINUX
+bool SecureSocket::checkAccess()
+{
+  if (m_trust.current())
+    return true;
+  // Discard queued data and cut off both directions before notifying the event loop.
+  m_secureReady = false;
+  isFatal(true);
+  shutdown(getSocket()->m_fd, SHUT_RDWR);
+  LOG_WARN("pairing record changed or became unreadable, disconnecting");
+  return false;
+}
+#endif
+
+bool SecureSocket::verifyCertFingerprint(bool clients)
 {
   auto *cert = SSL_get0_peer_certificate(m_ssl->m_ssl);
   if (!cert || !SSL_is_init_finished(m_ssl->m_ssl) || SSL_get_verify_result(m_ssl->m_ssl) != X509_V_OK ||
@@ -590,11 +612,16 @@ bool SecureSocket::verifyCertFingerprint(const QString &path)
   const auto sha256 = deskflow::sslCertFingerprint(cert, QCryptographicHash::Sha256);
   const auto fingerprint = deskflow::formatSSLFingerprint(sha256.data, false);
   deskflow::PeerTrust db;
-  if (!db.load(path + ".paired.json")) {
+  if (!deskflow::loadPairings(clients, db)) {
     LOG_ERR("could not read paired machines");
     return false;
   }
   if (const auto *permissions = db.lookup(fingerprint, m_endpoint)) {
+#ifdef Q_OS_LINUX
+    m_trust = db.stamp();
+    if (!m_trust.current())
+      return false;
+#endif
     m_permissions = *permissions;
     LOG_INFO("authenticated peer using Ed25519 and X25519MLKEM768");
     return true;

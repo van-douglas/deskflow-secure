@@ -49,8 +49,17 @@ class Authority(dbus.service.Object):
                          in_signature="(sa{sv})sa{ss}us", out_signature="(bba{ss})")
     def CheckAuthorization(self, subject, action, details, flags, cancel):
         assert subject[0] == "system-bus-name" and subject[1]["name"].startswith(":")
-        assert action == "org.deskflow.network.configure" and flags == 1
-        assert "on test0, TCP port 24800" in details["polkit.message"]
+        assert flags == 1
+        message = details["polkit.message"]
+        if action == "org.deskflow.network.pair":
+            import time
+            assert "Verify this code" in message and "Keyboard" in message and "Clipboard" in message
+            Path("/tmp/grant").write_text(message)
+            if Path("/tmp/delay").exists():
+                time.sleep(1)
+        else:
+            assert action == "org.deskflow.network.configure"
+            assert "on test0, TCP port 24800" in message
         Path("/tmp/requested").touch()
         return (not Path("/tmp/deny").exists(), False, {})
 
@@ -111,5 +120,103 @@ policy.symlink_to(target)
 check(valid, hashlib.sha256(update.encode()).hexdigest(), "Changed")
 assert policy.is_symlink() and target.read_text() == update
 print("Network setup validation, denial, installation, ACL and replacement checks passed.")
+
+import json
+import time
+from sys import executable
+clients = Path("/etc/deskflow/clients-0.json")
+servers = Path("/etc/deskflow/servers-0.json")
+prompt = Path("/tmp/grant")
+pin = "A" * 64
+
+def revision(path):
+    if not path.exists():
+        return ""
+    st = path.stat()
+    sec, ns = divmod(st.st_ctime_ns, 10**9)
+    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    return hashlib.sha256(f"{digest}:{st.st_ino}:{sec}:{ns}".encode()).hexdigest()
+
+def change(name, keys=False, clip=False, digest=pin, path=clients, error=None, expected=None):
+    if expected is None:
+        expected = revision(path)
+    try:
+        setup.ChangePairing(path == clients, digest, name, keys, clip, expected)
+    except dbus.DBusException as exc:
+        if not error or exc.get_dbus_name() != service + "." + error:
+            raise
+    else:
+        assert not error, "unexpected change"
+
+change("../guest", error="Invalid")
+change("guest", digest="B", error="Invalid")
+change("guest", path=servers, error="Invalid")
+change("[192.168.5.2]:24800", error="Invalid")
+change("[example.com]:24800", path=servers, error="Invalid")
+assert not prompt.exists()
+
+deny.touch()
+change("guest", error="Denied")
+assert not clients.exists() and "Client guest" in prompt.read_text()
+deny.unlink()
+change("guest")
+assert clients.stat().st_uid == 0 and clients.stat().st_mode & 0o777 == 0o640
+acl = subprocess.check_output(["getfacl", "-ncp", str(clients)], text=True)
+assert "group::---" in acl and "user:0:r--" in acl and "other::---" in acl
+before = revision(clients)
+change("guest", digest="B" * 64, error="Invalid")
+change("other", error="Invalid")
+deny.touch()
+change("guest", keys=True, error="Denied")
+assert revision(clients) == before
+deny.unlink()
+change("guest", keys=True)
+change("guest", expected=before, error="Changed")
+deny.touch()
+change("guest", clip=True, error="Denied")
+change("", keys=True, error="Invalid")
+prompt.unlink()
+change("guest")
+assert not json.loads(clients.read_text())[0]["keyboard"] and not prompt.exists()
+deny.unlink()
+
+# A delayed grant cannot overwrite a revocation, or block it behind a prompt.
+delay = Path("/tmp/delay")
+delay.touch()
+code = """
+import dbus, sys
+service = 'org.deskflow.NetworkSetup1'
+bus = dbus.SystemBus()
+setup = dbus.Interface(bus.get_object(service, '/org/deskflow/NetworkSetup1', introspect=False), service)
+try:
+    setup.ChangePairing(True, 'A' * 64, 'guest', True, False, sys.argv[1])
+except dbus.DBusException as exc:
+    assert exc.get_dbus_name() == service + '.Changed'
+else:
+    raise AssertionError('Stale grant accepted')
+"""
+child = subprocess.Popen([executable, "-c", code, revision(clients)])
+for _ in range(100):
+    if prompt.exists():
+        break
+    time.sleep(0.01)
+assert prompt.exists()
+change("")
+assert child.wait(timeout=5) == 0 and json.loads(clients.read_text()) == []
+delay.unlink()
+change("[192.168.5.2]:24800", clip=True, path=servers)
+assert "Server [192.168.5.2]:24800" in prompt.read_text()
+assert json.loads(clients.read_text()) == [] and len(json.loads(servers.read_text())) == 1
+deny.touch()
+prompt.unlink()
+change("", path=servers)
+assert not prompt.exists()
+clients.chmod(0o666)
+change("guest", error="WriteFailed")
+clients.unlink()
+clients.symlink_to(servers)
+change("guest", error="WriteFailed")
+assert clients.is_symlink() and json.loads(servers.read_text()) == []
+print("Pairing grants, reductions, revocation during approval, isolation and tamper checks passed.")
 TEST
 FIXTURE

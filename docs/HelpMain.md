@@ -5,6 +5,7 @@ Welcome to the Deskflow Help!
 * [Code](https://github.com/deskflow/deskflow) - Read the code
 
 ## User Guides
+* [Linux malware hardening](LinuxHardening.md) for upgrading, managing and revoking peer access
 * [Linux Network Setup](LinuxNetwork.md) for approving interfaces and peers
 * [Configuration] - Configuration files
 * [Raising Issues] - What to do if you have found an issue.

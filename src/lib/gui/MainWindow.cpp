@@ -28,6 +28,7 @@
 #include "common/UrlConstants.h"
 #include "common/VersionInfo.h"
 #include "gui/Messages.h"
+#include "gui/PairingRequest.h"
 #include "gui/TlsUtility.h"
 #include "gui/core/CoreProcess.h"
 #include "gui/ipc/DaemonIpcClient.h"
@@ -852,7 +853,7 @@ void MainWindow::handleMissingKeyboardLayouts(const QString &layouts)
 
 void MainWindow::handlePeerFingerprint(const QString &fingerprint, quint64 generation)
 {
-  if (m_pairing || !m_fingerprint.isValid() || !m_coreProcess.isCurrentIpcSession(generation)) {
+  if (m_pairing || m_pendingGrant || !m_fingerprint.isValid() || !m_coreProcess.isCurrentIpcSession(generation)) {
     return;
   }
   const QScopedValueRollback<bool> pairing(m_pairing, true);
@@ -863,9 +864,8 @@ void MainWindow::handlePeerFingerprint(const QString &fingerprint, quint64 gener
       (!isClient && m_pairingDeclined.isValid() && m_pairingDeclined.elapsed() < 30000)) {
     return;
   }
-  const auto path = trustedFingerprintDatabase() + ".paired.json";
   deskflow::PeerTrust db;
-  if (!db.load(path) || db.lookup(digest, endpoint)) {
+  if (!deskflow::loadPairings(!isClient, db) || db.lookup(digest, endpoint)) {
     return;
   }
   const Fingerprint peer{QCryptographicHash::Sha256, QByteArray::fromHex(digest.toLatin1())};
@@ -883,16 +883,21 @@ void MainWindow::handlePeerFingerprint(const QString &fingerprint, quint64 gener
     }
     return;
   }
-  if (!db.load(path) || !db.pair(digest, dialog.permissions()) || !db.save(path)) {
-    QMessageBox::warning(
-        this, tr("Pairing failed"),
-        tr("Check the pairing file. To change a machine's certificate or name, forget its old pairing first.")
-    );
-    return;
-  }
-  if (isClient) {
-    m_coreProcess.restart();
-  }
+  m_pendingGrant = true;
+  changePairing(
+      this, !isClient, digest, dialog.permissions(), db.revision(), [this, isClient, generation](QString error) {
+        m_pendingGrant = false;
+        if (!error.isEmpty()) {
+          if (isClient && m_coreProcess.isCurrentIpcSession(generation))
+            m_coreProcess.stop();
+          else if (!isClient)
+            m_pairingDeclined.start();
+          QMessageBox::warning(this, tr("Pairing failed"), error);
+        } else if (isClient && m_coreProcess.isCurrentIpcSession(generation)) {
+          m_coreProcess.restart();
+        }
+      }
+  );
 }
 
 bool MainWindow::maybeHideToTray()
@@ -1213,12 +1218,6 @@ void MainWindow::setHostName()
   if (isServer)
     serverConfig().updateServerName();
   applyConfig();
-}
-
-QString MainWindow::trustedFingerprintDatabase() const
-{
-  const bool isClient = m_coreProcess.mode() == CoreMode::Client;
-  return isClient ? Settings::tlsTrustedServersDb() : Settings::tlsTrustedClientsDb();
 }
 
 bool MainWindow::generateCertificate()

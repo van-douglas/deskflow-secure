@@ -13,9 +13,13 @@ trap 'rm -f "$file" "$policy/original"; rmdir "$policy"' EXIT
 run_isolated() {
   bwrap --unshare-user --uid 0 --gid 0 --unshare-net --unshare-ipc --unshare-pid --die-with-parent \
     --ro-bind /usr /usr --ro-bind-try /lib /lib --ro-bind-try /lib64 /lib64 \
-    --dev /dev --proc /proc --tmpfs /tmp --dir /etc --ro-bind "$policy" /etc/deskflow \
+    --dev /dev --proc /proc --tmpfs /tmp --dir /etc --tmpfs /etc/deskflow --ro-bind "$policy" /policy \
     --ro-bind "$binary" /test --clearenv --setenv HOME /tmp --setenv XDG_CONFIG_HOME /tmp/config \
-    --setenv XDG_RUNTIME_DIR /tmp --chdir /tmp /test "$1"
+    --setenv XDG_RUNTIME_DIR /tmp --chdir /tmp --setenv PATH /usr/bin /usr/bin/sh -eu -c '
+      chmod --reference=/policy /etc/deskflow
+      cp -a /policy/. /etc/deskflow/
+      exec /test "$1"
+    ' sh "$1"
 }
 
 run_isolated --expect-blocked

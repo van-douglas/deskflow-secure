@@ -2,6 +2,8 @@
 
 Linux sharing is off until an administrator approves a network on each machine. These rules apply to GTK, the Qt interface and direct launches of `deskflow-core`. They also apply to encrypted sessions. The Linux controls require [Landlock ABI 4 or newer](https://docs.kernel.org/userspace-api/landlock.html), [seccomp filtering](https://man7.org/linux/man-pages/man2/seccomp.2.html) and access to `/proc/self/fd`. The application refuses normal startup if it cannot establish kernel isolation. The exact commands `--help` and `--version` can print metadata without starting sharing.
 
+**Upgrading from an older build?** Install the current system package and [pair both machines again](LinuxHardening.md). Linux now requires administrator approval for new peer identities and added permissions. User-owned pairing files are ignored.
+
 ## Set up two computers in GTK
 
 Start Deskflow on both computers. **Network Setup** opens automatically when there is no usable policy file. If you cancel, sharing stays blocked. Choose **Set Up Network** to continue later. To change an existing policy, stop sharing and choose **Network Setup** from the main menu or **Preferences → Connection**.
@@ -28,7 +30,7 @@ If both firewalls already permit this traffic, check **View Log** on the client 
 
 ### Administrator approval
 
-The Linux GTK system package installs a small [Polkit](https://polkit.pages.freedesktop.org/polkit/polkit.8.html) service on the system D-Bus. It authenticates each change for an active local session. The service identifies the caller from the bus, validates the interface and peers again, and atomically installs a root-owned policy. A [file access control list](https://man7.org/linux/man-pages/man5/acl.5.html) gives the calling user read access. The owning group and other users have no access. The wizard does not grant pairing permissions or change firewall rules.
+The Linux system package installs a small [Polkit](https://polkit.pages.freedesktop.org/polkit/polkit.8.html) service on the system D-Bus. It authenticates each change for an active local session. The service identifies the caller from the bus, validates the interface and peers again, and atomically installs a root-owned policy. A [file access control list](https://man7.org/linux/man-pages/man5/acl.5.html) gives the calling user read access. The owning group and other users have no access. The network wizard does not grant pairing permissions or change firewall rules. A separate action in the same service manages [pairing and permission changes](LinuxHardening.md).
 
 If authorization is unavailable, make sure the system package, Polkit daemon and desktop authentication agent are installed and running. Running a build from a source directory alone does not install the service. A filesystem without POSIX ACL support, an unsafe file, or an unreadable existing policy requires administrator attention. Do not run the GUI as root.
 

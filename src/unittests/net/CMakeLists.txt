@@ -42,6 +42,7 @@ if(UNIX)
 endif()
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  target_sources(SecureSocketTests PRIVATE TestPairings.cpp)
   create_test(
     NAME LinuxNetworkTests
     DEPENDS common

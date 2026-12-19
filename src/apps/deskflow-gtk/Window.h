@@ -82,6 +82,7 @@ private:
   GtkWidget *m_address;
   GtkWidget *m_identity;
   GtkWidget *m_options;
+  bool m_pendingGrant = false;
   AdwDialog *m_pairing = nullptr;
   GtkTextBuffer *m_buffer = gtk_text_buffer_new(nullptr);
   GtkTextView *m_logView = nullptr;

@@ -7,6 +7,7 @@
 
 #pragma once
 
+#include "net/PeerTrust.h"
 #include "net/TCPSocket.h"
 
 #include <QString>
@@ -78,7 +79,11 @@ private:
   bool showCertificate() const;
   void checkResult(int n, int &retry);
   void disconnect();
-  bool verifyCertFingerprint(const QString &path);
+  bool verifyCertFingerprint(bool clients);
+#ifdef Q_OS_LINUX
+  bool checkAccess() override;
+  deskflow::TrustStamp m_trust;
+#endif
 
   ISocketMultiplexerJob *serviceConnect(ISocketMultiplexerJob *const socket, bool, bool, bool);
 

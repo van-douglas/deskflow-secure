@@ -52,9 +52,11 @@ std::optional<Policy> validate(const QByteArray &request)
   return policy;
 }
 
-// Called only after Polkit authorizes the system bus sender. No path, group
-// or target account is supplied by the caller.
-Result install(uid_t uid, const Policy &policy, const QByteArray &expected)
+// Only internal callers derive names, data and the target UID. Serialize
+// changes and recheck the revision before publishing the replacement.
+template <class Check>
+static Result
+replaceFile(uid_t uid, const QByteArray &name, const QByteArray &data, const QByteArray &expected, Check check)
 {
   if (geteuid() != 0 || uid == static_cast<uid_t>(-1))
     return Result::Denied;
@@ -68,8 +70,8 @@ Result install(uid_t uid, const Policy &policy, const QByteArray &expected)
   if (fstat(dir, &st) != 0 || st.st_uid != 0 || (st.st_mode & (S_IWGRP | S_IWOTH)) ||
       flock(dir, LOCK_EX | LOCK_NB) != 0)
     return Result::WriteFailed;
-  if (!matches(dir, uid, expected))
-    return Result::Changed;
+  if (const auto result = check(dir); result != Result::Saved)
+    return result;
 
   quint64 nonce;
   if (getrandom(&nonce, sizeof(nonce), 0) != sizeof(nonce))
@@ -80,20 +82,76 @@ Result install(uid_t uid, const Policy &policy, const QByteArray &expected)
     return Result::WriteFailed;
   const auto closeFile = qScopeGuard([fd] { close(fd); });
   auto cleanup = qScopeGuard([&] { unlinkat(dir, temp.constData(), 0); });
-  const auto data = policy.serialize();
   if (write(fd, data.constData(), data.size()) != data.size() || !grantRead(fd, uid) || fsync(fd) != 0)
     return Result::WriteFailed;
-  if (!policy.onLink())
-    return Result::Invalid;
-  if (!matches(dir, uid, expected))
-    return Result::Changed;
-  const auto name = Policy::fileName(uid);
+  if (const auto result = check(dir); result != Result::Saved)
+    return result;
   if (renameat2(dir, temp.constData(), dir, name.constData(), expected.isEmpty() ? RENAME_NOREPLACE : 0) != 0)
     return Result::WriteFailed;
   cleanup.dismiss();
   // The rename has committed. Never report a failed installation after this point.
   fsync(dir);
   return Result::Saved;
+}
+
+// Called only after Polkit authorizes the system bus sender. No path, group
+// or target account is supplied by the caller.
+Result install(uid_t uid, const Policy &policy, const QByteArray &expected)
+{
+  return replaceFile(uid, Policy::fileName(uid), policy.serialize(), expected, [&](int dir) {
+    if (!policy.onLink())
+      return Result::Invalid;
+    return matches(dir, uid, expected) ? Result::Saved : Result::Changed;
+  });
+}
+
+Result PairingChange::prepare(uid_t uid, PeerTrust &updated, QString &prompt) const
+{
+  prompt.clear();
+  if (!updated.readSystem(clients, uid))
+    return Result::WriteFailed;
+  if (updated.revision() != expected)
+    return Result::Changed;
+
+  const auto *old = updated.lookup(digest, {});
+  if (grant.identity.empty()) {
+    if (grant.keyboard || grant.clipboard || !updated.revoke(digest))
+      return Result::Invalid;
+    return Result::Saved;
+  }
+  const auto name = QString::fromStdString(grant.identity);
+  if (!PeerTrust::validIdentity(clients, name) || (old && old->identity != grant.identity))
+    return Result::Invalid;
+
+  if (old && old->keyboard == grant.keyboard && old->clipboard == grant.clipboard)
+    return Result::Invalid;
+  const bool increase = !old || (grant.keyboard && !old->keyboard) || (grant.clipboard && !old->clipboard);
+  updated.revoke(digest);
+  if (!updated.pair(digest, grant) || updated.peers().size() > 128)
+    return Result::Invalid;
+  if (increase) {
+    prompt = QStringLiteral(
+                 "Grant Deskflow access for user %1?\n%2 %3\nVerify this code on the other computer: %4\n"
+                 "Mouse: allowed   Keyboard: %5   Clipboard: %6"
+    )
+                 .arg(uid)
+                 .arg(
+                     clients ? "Client" : "Server", name,
+                     PeerTrust::verificationCode(QByteArray::fromHex(digest.toLatin1())),
+                     grant.keyboard ? "allowed" : "blocked", grant.clipboard ? "allowed" : "blocked"
+                 );
+  }
+  return increase ? Result::NeedsApproval : Result::Saved;
+}
+
+Result PairingChange::commit(uid_t uid, const PeerTrust &updated) const
+{
+  return replaceFile(uid, PeerTrust::fileName(clients, uid), updated.serialize(), expected, [&](int) {
+    PeerTrust current;
+    if (!current.readSystem(clients, uid))
+      return Result::WriteFailed;
+    return current.revision() == expected ? Result::Saved : Result::Changed;
+  });
 }
 
 } // namespace deskflow::lan::setup

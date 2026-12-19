@@ -9,10 +9,13 @@ inline constexpr auto service = "org.deskflow.NetworkSetup1";
 inline constexpr auto path = "/org/deskflow/NetworkSetup1";
 inline constexpr auto action = "org.deskflow.network.configure";
 inline constexpr auto method = "Install";
+inline constexpr auto pairingMethod = "ChangePairing";
+inline constexpr auto pairingAction = "org.deskflow.network.pair";
 
 enum class Result
 {
   Saved,
+  NeedsApproval,
   Invalid,
   Changed,
   Denied,

@@ -18,6 +18,9 @@ class ISocketMultiplexerJob
 {
 public:
   virtual ~ISocketMultiplexerJob() = default;
+
+  // Connected jobs can request a run with no ready events to check revocation.
+  bool checkWhileIdle = false;
   //! @name manipulators
   //@{
 

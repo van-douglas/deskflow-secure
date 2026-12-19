@@ -21,7 +21,7 @@ namespace deskflow {
 
 bool PeerTrust::load(const QString &path)
 {
-  m_peers.clear();
+  *this = {};
   QFile file(path);
   if (!file.exists()) {
     return true;
@@ -36,7 +36,15 @@ bool PeerTrust::load(const QString &path)
     return false;
   }
 #endif
-  const auto doc = QJsonDocument::fromJson(file.readAll());
+#ifdef Q_OS_LINUX
+  m_stamp = {QFile::encodeName(path), info};
+#endif
+  return parse(file.readAll());
+}
+
+bool PeerTrust::parse(const QByteArray &data)
+{
+  const auto doc = QJsonDocument::fromJson(data);
   if (!doc.isArray()) {
     return false;
   }
@@ -51,11 +59,12 @@ bool PeerTrust::load(const QString &path)
       return false;
     }
   }
+  m_revision = QCryptographicHash::hash(data, QCryptographicHash::Sha256).toHex();
   m_peers.swap(parsed.m_peers);
   return true;
 }
 
-bool PeerTrust::save(const QString &path) const
+QByteArray PeerTrust::serialize() const
 {
   QJsonArray entries;
   for (auto i = m_peers.cbegin(); i != m_peers.cend(); ++i) {
@@ -68,7 +77,12 @@ bool PeerTrust::save(const QString &path) const
         }
     );
   }
-  const auto data = QJsonDocument(entries).toJson();
+  return QJsonDocument(entries).toJson();
+}
+
+bool PeerTrust::save(const QString &path) const
+{
+  const auto data = serialize();
   if (!QDir().mkpath(QFileInfo(path).absolutePath())) {
     return false;
   }

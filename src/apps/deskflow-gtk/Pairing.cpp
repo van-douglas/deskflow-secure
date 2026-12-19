@@ -4,15 +4,11 @@
 #include "Pairing.h"
 #include "Window.h"
 
+#include "gui/PairingRequest.h"
 #include "gui/TlsUtility.h"
 #include "net/SecureUtils.h"
 
 namespace deskflow::gtk {
-
-static QString trustFile(bool clients)
-{
-  return (clients ? Settings::tlsTrustedClientsDb() : Settings::tlsTrustedServersDb()) + ".paired.json";
-}
 
 static void fingerprint(GtkWidget *box, const char *title, const QByteArray &digest)
 {
@@ -52,6 +48,12 @@ AdwDialog *pairingDialog(
   gtk_editable_set_editable(GTK_EDITABLE(name), server);
   auto *code = entry(fields, "Other computer’s 20-character code");
   auto *permissions = group(form.body, "Permissions");
+#ifdef Q_OS_LINUX
+  adw_preferences_group_set_description(
+      ADW_PREFERENCES_GROUP(permissions),
+      "Administrator approval is required. Verify the computer and code in the system prompt."
+  );
+#endif
   auto *keys = toggle(permissions, server ? "Send keystrokes to client" : "Accept keystrokes from server", false);
   auto *clipboard = toggle(permissions, "Allow clipboard sharing", false);
   const auto expected = PeerTrust::verificationCode(remote);
@@ -78,21 +80,20 @@ AdwDialog *pairingDialog(
 void Window::pair(const QString &message, quint64 generation)
 {
   const bool clients = m_core.mode() == Settings::Server;
-  if (m_quitting || m_pairing || m_fingerprint.size() != 32 || !m_core.isCurrentIpcSession(generation) ||
-      (clients && m_declined.isValid() && m_declined.elapsed() < 30000))
+  if (m_quitting || m_pairing || m_pendingGrant || m_fingerprint.size() != 32 ||
+      !m_core.isCurrentIpcSession(generation) || (clients && m_declined.isValid() && m_declined.elapsed() < 30000))
     return;
   const auto digest = message.left(64).toUpper();
   const auto endpoint = QString::fromUtf8(QByteArray::fromHex(message.mid(65).toLatin1()));
   if (clients != endpoint.isEmpty())
     return;
-  const auto path = trustFile(clients);
   PeerTrust db;
-  if (!db.load(path) || db.lookup(digest, endpoint))
+  if (!loadPairings(clients, db) || db.lookup(digest, endpoint))
     return;
   present();
   m_pairing = pairingDialog(
       m_fingerprint, QByteArray::fromHex(digest.toLatin1()), endpoint,
-      [this, clients, path, digest, generation](auto permissions) {
+      [this, clients, revision = db.revision(), digest, generation](auto permissions) {
         m_pairing = nullptr;
         if (m_quitting || !m_core.isCurrentIpcSession(generation) || clients != (m_core.mode() == Settings::Server))
           return;
@@ -105,16 +106,23 @@ void Window::pair(const QString &message, quint64 generation)
           }
           return;
         }
-        PeerTrust current;
-        if (!current.load(path) || !current.pair(digest, *permissions) || !current.save(path)) {
-          alert(
-              m_window, "Pairing failed",
-              "Check the pairing file. Forget any previous pairing for this name or certificate before trying again."
-          );
-          return;
-        }
-        if (!clients)
-          restartIfRunning();
+        m_pendingGrant = true;
+        gui::changePairing(this, clients, digest, *permissions, revision, [this, clients, generation](QString error) {
+          m_pendingGrant = false;
+          if (m_quitting)
+            return;
+          if (!error.isEmpty()) {
+            if (clients)
+              m_declined.start();
+            else if (m_core.isCurrentIpcSession(generation)) {
+              m_stopping = true;
+              m_core.stop(Settings::Desktop);
+            }
+            alert(m_window, "Pairing failed", error);
+          } else if (!clients && m_core.isCurrentIpcSession(generation)) {
+            restartIfRunning();
+          }
+        });
       }
   );
   adw_dialog_present(m_pairing, m_window);
@@ -139,11 +147,10 @@ bool Window::ensureIdentity()
 
 void Window::showPeers(GtkWidget *body, bool clients)
 {
-  const auto path = trustFile(clients);
   PeerTrust db;
   auto *list = group(body, clients ? "Paired clients" : "Paired servers");
-  if (!db.load(path)) {
-    row(list, "dialog-warning-symbolic", "Cannot read pairings", path);
+  if (!loadPairings(clients, db)) {
+    row(list, "dialog-warning-symbolic", "Cannot read pairings", "Check pairing file ownership and permissions.");
     return;
   }
   if (db.peers().isEmpty())
@@ -157,17 +164,29 @@ void Window::showPeers(GtkWidget *body, bool clients)
     auto *forget = iconButton("user-trash-symbolic", "Forget pairing");
     adw_action_row_add_suffix(ADW_ACTION_ROW(peer), forget);
     on(forget, "clicked", [=, this] {
+      PeerTrust saved;
+      if (!loadPairings(clients, saved) || !saved.lookup(digest, name)) {
+        alert(m_window, "Pairing changed", "Reopen Identity and Pairings to review access.");
+        return;
+      }
       confirm(
           m_window, "Forget " + name + "?", "This computer will need to pair again. Active connections will restart.",
           "Forget",
           [=, this] {
-            PeerTrust current;
-            if (!current.load(path) || !current.revoke(digest) || !current.save(path)) {
-              alert(m_window, "Cannot forget pairing", "Check the pairing file and its permissions.");
-              return;
-            }
-            adw_preferences_group_remove(ADW_PREFERENCES_GROUP(list), peer);
-            restartIfRunning();
+            auto hold = std::shared_ptr<GtkWidget>(GTK_WIDGET(g_object_ref(peer)), g_object_unref);
+            gui::changePairing(this, clients, digest, {}, saved.revision(), [=, this](QString error) {
+              if (m_quitting)
+                return;
+              if (!error.isEmpty()) {
+                alert(m_window, "Cannot forget pairing", error);
+                return;
+              }
+              if (gtk_widget_get_root(hold.get()))
+                adw_preferences_group_remove(ADW_PREFERENCES_GROUP(list), hold.get());
+              if (clients)
+                m_declined.start();
+              restartIfRunning();
+            });
           },
           true
       );
@@ -175,7 +194,7 @@ void Window::showPeers(GtkWidget *body, bool clients)
     gtk_list_box_row_set_activatable(GTK_LIST_BOX_ROW(peer), true);
     on(peer, "activated", [=, this] {
       PeerTrust saved;
-      if (!saved.load(path) || !saved.lookup(digest, name)) {
+      if (!loadPairings(clients, saved) || !saved.lookup(digest, name)) {
         alert(m_window, "Pairing changed", "Reopen Identity and Pairings to see the current permissions.");
         return;
       }
@@ -185,18 +204,33 @@ void Window::showPeers(GtkWidget *body, bool clients)
       auto *permissions = group(form.body);
       auto *keys = toggle(permissions, "Allow keyboard", grants.keyboard);
       auto *clip = toggle(permissions, "Allow clipboard", grants.clipboard);
+#ifdef Q_OS_LINUX
+      label(
+          form.body,
+          "Adding permissions requires administrator approval. Removing permissions takes effect without a prompt.",
+          "dim-label"
+      );
+#endif
       on(form.apply, "clicked", [=, this] {
-        PeerTrust current;
-        if (!current.load(path) || !current.lookup(digest, name) || !current.revoke(digest) ||
-            !current.pair(digest, {grants.identity, active(keys), active(clip)}) || !current.save(path)) {
-          alert(m_window, "Cannot save permissions", "Check the pairing file and its permissions.");
-          return;
-        }
-        setSubtitle(
-            peer, QString("Mouse%1%2").arg(active(keys) ? ", keyboard" : "", active(clip) ? ", clipboard" : "")
-        );
+        const PeerPermissions updated{grants.identity, active(keys), active(clip)};
         adw_dialog_close(form.dialog);
-        restartIfRunning();
+        if (updated.keyboard == grants.keyboard && updated.clipboard == grants.clipboard)
+          return;
+        auto hold = std::shared_ptr<GtkWidget>(GTK_WIDGET(g_object_ref(peer)), g_object_unref);
+        gui::changePairing(this, clients, digest, updated, saved.revision(), [=, this](QString error) {
+          if (m_quitting)
+            return;
+          if (!error.isEmpty()) {
+            alert(m_window, "Cannot save permissions", error);
+            return;
+          }
+          if (gtk_widget_get_root(hold.get()))
+            setSubtitle(
+                hold.get(),
+                QString("Mouse%1%2").arg(updated.keyboard ? ", keyboard" : "", updated.clipboard ? ", clipboard" : "")
+            );
+          restartIfRunning();
+        });
       });
       adw_dialog_present(form.dialog, m_window);
     });
@@ -234,6 +268,12 @@ void Window::identity()
     else
       create();
   });
+#ifdef Q_OS_LINUX
+  label(
+      form.body, "Pairings are managed by the system. Pair computers from older versions again to authorize access.",
+      "dim-label"
+  );
+#endif
   showPeers(form.body, true);
   showPeers(form.body, false);
   adw_dialog_present(form.dialog, m_window);

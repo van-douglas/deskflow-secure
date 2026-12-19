@@ -81,6 +81,10 @@ protected:
   {
     return m_events;
   }
+  virtual bool checkAccess()
+  {
+    return true;
+  }
   virtual JobResult doRead();
   virtual JobResult doWrite();
 

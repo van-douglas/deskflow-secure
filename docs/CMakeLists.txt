@@ -15,6 +15,7 @@ add_custom_target(docs ALL
     HelpMain.md
     Configuration.md
     LinuxNetwork.md
+    LinuxHardening.md
     Issues.md
 )
 
@@ -24,6 +25,7 @@ install(
     HelpMain.md
     Configuration.md
     LinuxNetwork.md
+    LinuxHardening.md
     Issues.md
     Security.md
   DESTINATION ${CMAKE_INSTALL_DOCDIR}
@@ -49,6 +51,9 @@ add_custom_command(
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
       ${CMAKE_CURRENT_SOURCE_DIR}/LinuxNetwork.md
       ${CMAKE_CURRENT_BINARY_DIR}/LinuxNetwork.md
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+      ${CMAKE_CURRENT_SOURCE_DIR}/LinuxHardening.md
+      ${CMAKE_CURRENT_BINARY_DIR}/LinuxHardening.md
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
       ${CMAKE_CURRENT_SOURCE_DIR}/Issues.md
       ${CMAKE_CURRENT_BINARY_DIR}/Issues.md

@@ -49,7 +49,7 @@ cmake --build build/gtk
 ./build/gtk/bin/deskflow
 ```
 
-Linux GTK builds use `pkg-config` to locate the network isolation and setup dependencies.
+Both Linux interfaces use `pkg-config` to locate the network isolation and setup dependencies.
 
 | Distribution | Required packages |
 | --- | --- |
@@ -57,9 +57,9 @@ Linux GTK builds use `pkg-config` to locate the network isolation and setup depe
 | Debian | `libseccomp-dev libpolkit-gobject-1-dev libacl1-dev` |
 | Fedora and openSUSE | `libseccomp-devel polkit-devel libacl-devel` |
 
-For a Linux system package, configure with `-DCMAKE_INSTALL_PREFIX=/usr`. The system bus activation file embeds the configured helper path. Stage packaging with `DESTDIR` so the installed path matches. The package must include the root-owned helper in the configured libexec directory, system bus service and permissions under `share/dbus-1`, and the authorization action under `share/polkit-1/actions`. The helper runs on demand through the system bus and needs no setuid bit. The desktop session must provide a Polkit authentication agent.
+For a Linux system package, configure with `-DCMAKE_INSTALL_PREFIX=/usr`. The system bus activation file embeds the configured helper path. Stage packaging with `DESTDIR` so the installed path matches. The package must include the root-owned helper in the configured libexec directory, system bus service and permissions under `share/dbus-1`, and both network and pairing authorization actions under `share/polkit-1/actions`. The helper runs on demand through the system bus and needs no setuid bit. The desktop session must provide a Polkit authentication agent.
 
-A local build of the GUI can use [manual network setup](../LinuxNetwork.md) until the service is installed.
+A local build can use [manual network setup](../LinuxNetwork.md). Install the matching system service to [manage pairings](../LinuxHardening.md).
 
 Both interfaces use the same settings, screen layouts, shortcuts and pairings. Keep `deskflow-core` beside `deskflow`. GTK and libadwaita draw the interface. The shared controller uses Qt Core and Network, and the Linux core also uses Qt DBus and Qt Gui for platform integration and image handling. A GTK build with `-DBUILD_TESTS=OFF` skips Qt Test and LinguistTools.
 
@@ -73,7 +73,7 @@ sh src/unittests/net/isolated-lan.sh build/gtk/src/unittests/net/SecureSocketTes
 
 To exercise the exported firewall examples, run `sh src/unittests/net/isolated-firewall.sh`. It uses Bubblewrap, util-linux, iproute2, nftables and Python 3 to create two private network namespaces and a virtual Ethernet pair. It checks each end separately and leaves the host firewall unchanged.
 
-The GTK tests simulate approval and cancellation. To exercise the actual policy writer and its authorization requests without touching the host, use the following optional test on Linux. It runs with a mock Polkit authority, private bus, virtual interface and temporary `/etc`. It requires Bubblewrap, iproute2, D-Bus tools, `gdbus`, `getfacl`, Python with dbus-python and PyGObject, and a kernel supporting dummy interfaces in user namespaces.
+The GTK tests use a temporary pairing store. The service test covers administrator grants, prompt-free reductions, concurrent revocation, stale approvals and unsafe pairing files. To exercise the actual policy writer and its authorization requests without touching the host, use the following optional test on Linux. It runs with a mock Polkit authority, private bus, virtual interface and temporary `/etc`. It requires Bubblewrap, iproute2, D-Bus tools, `gdbus`, `getfacl`, Python with dbus-python and PyGObject, and a kernel supporting dummy interfaces in user namespaces.
 
 ```sh
 sh src/unittests/gui/gtk/isolated-setup.sh build/gtk/bin/deskflow-network-setup

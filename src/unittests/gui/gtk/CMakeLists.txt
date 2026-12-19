@@ -8,6 +8,10 @@ create_test(
   WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}"
 )
 
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  target_sources(GtkTests PRIVATE ../../net/TestPairings.cpp ${CMAKE_SOURCE_DIR}/src/lib/gui/LocalPairings.cpp)
+endif()
+
 # Use the real IPC server without starting input capture on a developer's desktop.
 add_executable(GtkTestCore TestCore.cpp)
 target_link_libraries(GtkTestCore PRIVATE app base arch io mt)

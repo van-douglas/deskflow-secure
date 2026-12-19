@@ -49,10 +49,10 @@ endif()
 
 add_subdirectory(deskflow-core)
 add_subdirectory(deskflow-daemon) #Only used on windows
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  add_subdirectory(deskflow-network-setup)
+endif()
 if(BUILD_GTK_GUI)
-  if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    add_subdirectory(deskflow-network-setup)
-  endif()
   add_subdirectory(deskflow-gtk)
 else()
   add_subdirectory(deskflow-gui)

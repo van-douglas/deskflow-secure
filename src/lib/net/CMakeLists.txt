@@ -13,6 +13,14 @@ endif()
 find_package(Qt6 ${REQUIRED_QT_VERSION} REQUIRED COMPONENTS Network)
 find_package(OpenSSL ${REQUIRED_OPENSSL_VERSION} REQUIRED COMPONENTS SSL Crypto)
 
+# Share the trust record format with the system helper without pulling
+# socket, desktop or credential-store code into the privileged process.
+add_library(peer-trust STATIC PeerTrust.cpp PeerTrust.h)
+target_link_libraries(peer-trust PUBLIC common)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  target_sources(peer-trust PRIVATE LinuxTrust.cpp)
+endif()
+
 add_library(net STATIC
   Fingerprint.cpp
   Fingerprint.h
@@ -30,8 +38,7 @@ add_library(net STATIC
   SecureListenSocket.h
   IdentityStore.cpp
   IdentityStore.h
-  PeerTrust.cpp
-  PeerTrust.h
+  PairingStore.cpp
   SecureSocket.cpp
   SecureSocket.h
   SocketException.cpp
@@ -53,7 +60,7 @@ add_library(net STATIC
 
 target_link_libraries(
   net
-  PUBLIC OpenSSL::SSL OpenSSL::Crypto Qt6::Network common
+  PUBLIC OpenSSL::SSL OpenSSL::Crypto Qt6::Network common peer-trust
   PRIVATE mt io)
 
 if(WIN32)

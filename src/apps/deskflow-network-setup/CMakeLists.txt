@@ -6,7 +6,7 @@ pkg_check_modules(POLKIT REQUIRED IMPORTED_TARGET polkit-gobject-1)
 pkg_check_modules(ACL REQUIRED IMPORTED_TARGET libacl)
 
 add_executable(deskflow-network-setup main.cpp PolicyFile.cpp PolicyFile.h)
-target_link_libraries(deskflow-network-setup PRIVATE common PkgConfig::POLKIT PkgConfig::ACL)
+target_link_libraries(deskflow-network-setup PRIVATE common peer-trust PkgConfig::POLKIT PkgConfig::ACL)
 install(TARGETS deskflow-network-setup RUNTIME DESTINATION ${CMAKE_INSTALL_LIBEXECDIR})
 
 set(bus_name org.deskflow.NetworkSetup1)

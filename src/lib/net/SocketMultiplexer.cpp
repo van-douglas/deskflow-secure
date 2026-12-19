@@ -116,6 +116,7 @@ void SocketMultiplexer::removeSocket(ISocket *socket)
 [[noreturn]] void SocketMultiplexer::serviceThread(const void *)
 {
   std::vector<IArchNetwork::PollEntry> pfds;
+  bool checkWhileIdle = false;
 
   // service the connections
   for (;;) {
@@ -137,12 +138,14 @@ void SocketMultiplexer::removeSocket(ISocket *socket)
     if (m_update) {
       m_update = false;
       pfds.clear();
+      checkWhileIdle = false;
       pfds.reserve(m_socketJobMap.size());
 
       for (const auto *job : m_socketJobs) {
         if (!job)
           continue;
         IArchNetwork::PollEntry pfd{};
+        checkWhileIdle |= job->checkWhileIdle;
         pfd.m_socket = job->getSocket();
         if (job->isReadable()) {
           pfd.m_events |= IArchNetwork::PollEventMask::In;
@@ -158,7 +161,7 @@ void SocketMultiplexer::removeSocket(ISocket *socket)
     try {
       // check for status
       if (!pfds.empty()) {
-        status = ARCH->pollSocket(&pfds[0], (int)pfds.size(), -1);
+        status = ARCH->pollSocket(&pfds[0], (int)pfds.size(), checkWhileIdle ? 0.25 : -1);
       } else {
         status = 0;
       }
@@ -167,7 +170,7 @@ void SocketMultiplexer::removeSocket(ISocket *socket)
       status = 0;
     }
 
-    if (status != 0) {
+    if (status != 0 || checkWhileIdle) {
       auto entry = pfds.cbegin();
       for (auto *&job : m_socketJobs) {
         if (entry == pfds.cend())
@@ -175,7 +178,10 @@ void SocketMultiplexer::removeSocket(ISocket *socket)
         if (!job)
           continue;
 
-        const auto revents = entry++->m_revents;
+        const auto revents = status ? entry->m_revents : 0;
+        ++entry;
+        if (!status && !job->checkWhileIdle)
+          continue;
         const bool read = (revents & int(IArchNetwork::PollEventMask::In)) != 0;
         const bool write = (revents & int(IArchNetwork::PollEventMask::Out)) != 0;
         const bool error =

@@ -147,12 +147,6 @@ private:
   bool canRunCore() const;
 
   /**
-   * @brief trustedFingerprintDatabase get the FingerprintDatabase for the trusted clients or trusted servers.
-   * @return The path to the trusted fingerprint file
-   */
-  QString trustedFingerprintDatabase() const;
-
-  /**
    * @brief generateCertificate Generate a new certificate
    * @return true when successful
    */
@@ -175,6 +169,7 @@ private:
   bool m_serverConfigDialogVisible = false;
   QSize m_expandedSize = QSize();
   bool m_pairing = false;
+  bool m_pendingGrant = false;
   QElapsedTimer m_pairingDeclined;
   QSystemTrayIcon *m_trayIcon = nullptr;
   QLocalServer *m_guiDupeChecker = nullptr;

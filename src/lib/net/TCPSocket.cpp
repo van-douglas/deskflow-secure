@@ -510,7 +510,7 @@ ISocketMultiplexerJob *TCPSocket::serviceConnected(ISocketMultiplexerJob *job, b
   using enum JobResult;
   Lock lock(&m_mutex);
 
-  if (error) {
+  if (error || !checkAccess()) {
     sendEvent(SocketDisconnected);
     onDisconnected();
     return newJob();

@@ -15,6 +15,8 @@
 #ifdef Q_OS_LINUX
 #include "common/LinuxNetwork.h"
 #include <QProcess>
+#include <linux/magic.h>
+#include <sys/vfs.h>
 #endif
 #include <QTcpServer>
 #include <openssl/ssl.h>
@@ -60,6 +62,16 @@ void SecureSocketTests::loopback()
   const auto endpoint = QStringLiteral("[%1]:%2").arg(ip).arg(port);
   NetworkAddress address(ip.toStdString(), port);
   address.resolve();
+  auto clientDb = Settings::tlsTrustedClientsDb() + ".paired.json";
+  auto serverDb = Settings::tlsTrustedServersDb() + ".paired.json";
+#ifdef Q_OS_LINUX
+  if (deskflow::lan::active()) {
+    struct statfs fs{};
+    QVERIFY(statfs("/etc/deskflow", &fs) == 0 && fs.f_type == TMPFS_MAGIC);
+    clientDb = "/etc/deskflow/clients-0.json";
+    serverDb = "/etc/deskflow/servers-0.json";
+  }
+#endif
   for (const auto &path : {clientPath, serverPath}) {
     deskflow::generatePemSelfSignedCert(path, deskflow::KeyStorage::OwnerOnlyFile);
     QFile file(path);
@@ -74,14 +86,26 @@ void SecureSocketTests::loopback()
       if (!trustClient) {
         QVERIFY(db.revoke(pin));
       }
-      QVERIFY(db.save(Settings::tlsTrustedClientsDb() + ".paired.json"));
+      QVERIFY(db.save(clientDb));
     } else {
       const auto pinned = wrongEndpoint ? QStringLiteral("[192.168.5.8]:24800") : endpoint;
       QVERIFY(db.pair(pin, {pinned.toStdString(), false, true}));
       if (!trustServer)
         QVERIFY(db.revoke(pin));
-      QVERIFY(db.save(Settings::tlsTrustedServersDb() + ".paired.json"));
+      QVERIFY(db.save(serverDb));
     }
+#ifdef Q_OS_LINUX
+    // An attacker can replace the old user-owned records. They must never
+    // override a revocation, alter a grant or redirect a pinned endpoint.
+    if (deskflow::lan::active()) {
+      deskflow::PeerTrust forged;
+      const bool clients = path == clientPath;
+      QVERIFY(forged.pair(pin, {clients ? std::string("laptop") : endpoint.toStdString(), true, true}));
+      QVERIFY(
+          forged.save((clients ? Settings::tlsTrustedClientsDb() : Settings::tlsTrustedServersDb()) + ".paired.json")
+      );
+    }
+#endif
   }
 
   EventQueue events;
@@ -100,7 +124,20 @@ void SecureSocketTests::loopback()
   QByteArray received;
   QByteArray response;
   auto quit = [&] { events.addEvent(Event(EventTypes::Quit)); };
+#ifdef Q_OS_LINUX
+  bool revoked = false;
+  bool disconnected = false;
+#endif
   auto finished = [&] {
+#ifdef Q_OS_LINUX
+    if (trustClient && serverMatches && received.size() >= 5 && response.size() >= 5) {
+      if (!revoked) {
+        revoked = true;
+        QVERIFY(deskflow::PeerTrust{}.save(clientDb));
+      }
+      return;
+    }
+#endif
     if ((accepted || rejected) && (connected || clientRejected) &&
         (rejected || clientRejected || (received.size() >= 5 && response.size() >= 5)))
       quit();
@@ -114,6 +151,14 @@ void SecureSocketTests::loopback()
       return;
     }
     auto *target = incoming->getEventTarget();
+#ifdef Q_OS_LINUX
+    events.addHandler(EventTypes::SocketDisconnected, target, [&](const Event &) {
+      if (revoked) {
+        disconnected = true;
+        quit();
+      }
+    });
+#endif
     events.addHandler(EventTypes::ClientListenerDisconnectedOnAccept, target, [&](const Event &) {
       rejected = true;
       finished();
@@ -134,6 +179,10 @@ void SecureSocketTests::loopback()
     earlyWriteRejected = true;
   });
   events.addHandler(EventTypes::SocketDisconnected, client.getEventTarget(), [&](const Event &) {
+#ifdef Q_OS_LINUX
+    if (revoked)
+      return;
+#endif
     clientRejected = true;
     finished();
   });
@@ -161,6 +210,10 @@ void SecureSocketTests::loopback()
   QCOMPARE(connected, serverMatches);
   QCOMPARE(clientRejected, !serverMatches);
   if (trustClient && serverMatches) {
+#ifdef Q_OS_LINUX
+    QVERIFY(revoked && disconnected);
+    QVERIFY(incoming->isFatal());
+#endif
     QCOMPARE(received, "hello");
     QCOMPARE(response, "world");
     QCOMPARE(incoming->peerPermissions().identity, "laptop");

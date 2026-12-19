@@ -145,7 +145,7 @@ private:
 
   void handleConnectedToEisEvent(const Event &event);
   void handlePortalSessionClosed();
-  void ensureEmulating() const;
+  bool ensureEmulating(ei_device *device) const;
   void stopEmulating() const;
   void cancelIdleEmulationTimer() const;
   void updatePortalGlobalShortcuts();
@@ -184,7 +184,10 @@ private:
   // Lazily-started EIS emulation: only grab while relayed input is actually
   // flowing, and release after a short idle so the compositor can DPMS-sleep
   // this computer even while the deskflow cursor logically sits on it.
-  mutable bool m_isEmulating = false;
+  // Only resumed devices are present. A pointer and keyboard can pause
+  // independently, or share a single device and emulation transaction.
+  mutable std::map<ei_device *, bool> m_emulating;
+  mutable std::bitset<IKeyState::s_numButtons> m_injectedKeys;
   mutable EventQueueTimer *m_idleEmulationTimer = nullptr;
   // Chosen empirically on one machine in 2026-06; not derived from any protocol constant.
   static constexpr double s_idleEmulationTimeout = 4.0;

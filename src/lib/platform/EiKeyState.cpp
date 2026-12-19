@@ -16,6 +16,7 @@
 #include <cstddef>
 #include <memory>
 #include <unistd.h>
+#include <utility>
 
 namespace deskflow {
 
@@ -151,14 +152,14 @@ void EiKeyState::sendCapturedKey(void *target, KeyButton button, KeyID key, bool
 void EiKeyState::endCapture(void *target)
 {
   // A paused or removed keyboard does not send the missing releases.
+  const auto keys = std::exchange(m_capturedKeys, {});
   m_physicalKeys.reset();
   clearStaleModifiers();
   const auto mask = pollActiveModifiers();
-  for (const auto &[button, key] : m_capturedKeys) {
+  for (const auto &[button, key] : keys) {
     onKey(button, false, mask);
     sendKeyEvent(target, false, false, key, mask, 1, button);
   }
-  m_capturedKeys.clear();
 }
 
 std::uint32_t EiKeyState::convertModMask(xkb_mod_mask_t xkbModMaskIn, bool mapMod2ToNumLock) const
@@ -417,6 +418,9 @@ void EiKeyState::updateCaptureModifiers(
     m_physicalKeys.reset(m_xkbState);
     m_xkbState = xkb_state_new(m_xkbKeymap);
   }
+  // A partial report must not lift a key still held in this capture.
+  // Otherwise the client temporarily releases Ctrl to type a plain letter.
+  depressed |= xkb_state_serialize_mods(m_physicalKeys.get(), XKB_STATE_MODS_DEPRESSED);
   xkb_state_update_mask(m_xkbState, depressed, latched, locked, 0, 0, group);
 }
 
@@ -436,8 +440,8 @@ void EiKeyState::updateLockedModifiers(xkb_mod_mask_t lockedMods)
 
 void EiKeyState::clearStaleModifiers()
 {
-  // The switch to a client may run after the first capture report.
-  if (m_physicalKeys)
+  // The switch to a client may run after a key press or the initial report.
+  if (m_physicalKeys || !m_capturedKeys.empty())
     return;
   const auto lockedMods = xkb_state_serialize_mods(m_xkbState, XKB_STATE_MODS_LOCKED);
   const auto lockedLayout = xkb_state_serialize_layout(m_xkbState, XKB_STATE_LAYOUT_LOCKED);

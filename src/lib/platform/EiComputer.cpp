@@ -121,8 +121,6 @@ EiComputer::~EiComputer()
   m_events->adoptBuffer(nullptr);
   m_events->removeHandler(EventTypes::System, m_events->getSystemTarget());
 
-  cancelIdleEmulationTimer();
-
   cleanupEi();
 
   delete m_keyState;
@@ -176,6 +174,8 @@ void EiComputer::initEi()
 
 void EiComputer::cleanupEi()
 {
+  stopEmulating();
+  m_emulating.clear();
   for (auto device : m_eiDevices) {
     delete static_cast<ScrollRemainder *>(ei_device_get_user_data(device));
     ei_device_set_user_data(device, nullptr);
@@ -344,7 +344,7 @@ void EiComputer::fakeMouseButton(ButtonID button, bool press)
 {
   uint32_t code;
 
-  if (!m_eiPointer)
+  if (!ensureEmulating(m_eiPointer))
     return;
 
   switch (button) {
@@ -362,7 +362,6 @@ void EiComputer::fakeMouseButton(ButtonID button, bool press)
     break;
   }
 
-  ensureEmulating();
   ei_device_button_button(m_eiPointer, code, press);
   ei_device_frame(m_eiPointer, ei_now(m_ei));
 }
@@ -376,46 +375,42 @@ void EiComputer::fakeMouseMove(int32_t x, int32_t y)
     return;
   }
 
-  if (!m_eiAbs)
+  if (!ensureEmulating(m_eiAbs))
     return;
 
-  ensureEmulating();
   ei_device_pointer_motion_absolute(m_eiAbs, x, y);
   ei_device_frame(m_eiAbs, ei_now(m_ei));
 }
 
 void EiComputer::fakeMouseRelativeMove(int32_t dx, int32_t dy) const
 {
-  if (!m_eiPointer)
+  if (!ensureEmulating(m_eiPointer))
     return;
 
-  ensureEmulating();
   ei_device_pointer_motion(m_eiPointer, dx, dy);
   ei_device_frame(m_eiPointer, ei_now(m_ei));
 }
 
 void EiComputer::fakeMouseWheel(ScrollDelta delta) const
 {
-  if (!m_eiPointer)
+  if (!ensureEmulating(m_eiPointer))
     return;
 
   delta = applyScrollModifier(delta);
   // libei and deskflow seem to use opposite directions, so we have
   // to send EI the opposite of the value received if we want to remain
   // compatible with other platforms (including X11).
-  ensureEmulating();
   ei_device_scroll_discrete(m_eiPointer, -delta.x, -delta.y);
   ei_device_frame(m_eiPointer, ei_now(m_ei));
 }
 
 void EiComputer::fakeKey(uint32_t keycode, bool isDown) const
 {
-  if (!m_eiKeyboard)
+  if (keycode >= m_injectedKeys.size() || m_injectedKeys.test(keycode) == isDown || !ensureEmulating(m_eiKeyboard))
     return;
 
-  auto xkbKeycode = keycode + 8;
-  m_keyState->updateXkbState(xkbKeycode, isDown);
-  ensureEmulating();
+  m_injectedKeys.set(keycode, isDown);
+  m_keyState->updateXkbState(keycode + 8, isDown);
   ei_device_keyboard_key(m_eiKeyboard, keycode, isDown);
   ei_device_frame(m_eiKeyboard, ei_now(m_ei));
 }
@@ -428,6 +423,8 @@ void EiComputer::enable()
 
 void EiComputer::disable()
 {
+  if (!m_isPrimary)
+    leave();
   m_activated = false;
 }
 
@@ -440,49 +437,51 @@ void EiComputer::cancelIdleEmulationTimer() const
   }
 }
 
-void EiComputer::ensureEmulating() const
+bool EiComputer::ensureEmulating(ei_device *device) const
 {
-  if (m_isPrimary || !m_isOnComputer)
-    return;
+  const auto it = m_emulating.find(device);
+  if (m_isPrimary || !m_isOnComputer || it == m_emulating.end())
+    return false;
 
-  if (!m_isEmulating) {
-    ++m_sequenceNumber;
-    if (m_eiPointer)
-      ei_device_start_emulating(m_eiPointer, m_sequenceNumber);
-    if (m_eiKeyboard)
-      ei_device_start_emulating(m_eiKeyboard, m_sequenceNumber);
-    if (m_eiAbs)
-      ei_device_start_emulating(m_eiAbs, m_sequenceNumber);
-    m_isEmulating = true;
+  if (!it->second) {
+    ei_device_start_emulating(device, ++m_sequenceNumber);
+    it->second = true;
   }
 
   cancelIdleEmulationTimer();
   if (Settings::value(Settings::Core::PreventSleep).toBool())
-    return;
+    return true;
 
   m_idleEmulationTimer = m_events->newOneShotTimer(s_idleEmulationTimeout, nullptr);
   m_events->addHandler(EventTypes::Timer, m_idleEmulationTimer, [this](const auto &) {
-    // Stopping emulation releases Ctrl even if it is physically held. The
-    // next relayed key-up will arm a new idle timer.
-    if (m_keyState->hasHeldKeys())
+    // Keep a held shortcut in one transaction. The release rearms the timer.
+    if (m_injectedKeys.any())
       cancelIdleEmulationTimer();
     else
       stopEmulating();
   });
+  return true;
 }
 
 void EiComputer::stopEmulating() const
 {
   cancelIdleEmulationTimer();
-  if (!m_isEmulating)
-    return;
-  if (m_eiPointer)
-    ei_device_stop_emulating(m_eiPointer);
-  if (m_eiKeyboard)
-    ei_device_stop_emulating(m_eiKeyboard);
-  if (m_eiAbs)
-    ei_device_stop_emulating(m_eiAbs);
-  m_isEmulating = false;
+  for (auto &[device, active] : m_emulating) {
+    if (!active)
+      continue;
+    // stop_emulating does not release keys. The logical key map can be
+    // reset independently, so release exactly what this device received.
+    if (device == m_eiKeyboard && m_injectedKeys.any()) {
+      for (size_t key = 0; key < m_injectedKeys.size(); ++key) {
+        if (m_injectedKeys.test(key))
+          ei_device_keyboard_key(device, key, false);
+      }
+      ei_device_frame(device, ei_now(m_ei));
+      m_injectedKeys.reset();
+    }
+    ei_device_stop_emulating(device);
+    active = false;
+  }
 }
 
 void EiComputer::enter()
@@ -511,6 +510,7 @@ void EiComputer::leave()
 {
   if (!m_isPrimary) {
     stopEmulating();
+    resetKeyboard();
   }
 
   m_isOnComputer = false;
@@ -704,27 +704,17 @@ void EiComputer::removeDevice(struct ei_device *device)
 {
   LOG_DEBUG("removing device %s", ei_device_get_name(device));
 
-  bool wasTracked = false;
-  if (device == m_eiPointer) {
+  m_emulating.erase(device);
+  if (device == m_eiPointer || device == m_eiAbs)
+    updateButtons();
+  if (device == m_eiPointer)
     m_eiPointer = ei_device_unref(m_eiPointer);
-    wasTracked = true;
-  }
   if (device == m_eiKeyboard) {
     resetKeyboard();
     m_eiKeyboard = ei_device_unref(m_eiKeyboard);
-    wasTracked = true;
   }
-  if (device == m_eiAbs) {
+  if (device == m_eiAbs)
     m_eiAbs = ei_device_unref(m_eiAbs);
-    wasTracked = true;
-  }
-
-  if (wasTracked) {
-    m_isEmulating = false;
-    cancelIdleEmulationTimer();
-    // same as for a paused device: no release events follow a removal
-    updateButtons();
-  }
 
   delete static_cast<ScrollRemainder *>(ei_device_get_user_data(device));
   ei_device_set_user_data(device, nullptr);
@@ -817,10 +807,13 @@ void EiComputer::onKeyEvent(ei_event *event)
   const auto button = static_cast<KeyButton>(code + 8);
   const auto pressed = ei_event_keyboard_get_key_is_press(event);
   const auto key = m_keyState->mapKeyFromKeyval(button);
-  m_keyState->updateXkbState(button, pressed);
+  // Repeats must not add another depressed modifier to XKB's key count.
+  const bool held = m_keyState->isKeyDown(button);
+  if (!pressed || (!held && !m_pressedHotkeys.contains(button)))
+    m_keyState->updateXkbState(button, pressed);
 
   // A hotkey matched only after the press must not swallow its release.
-  if (!m_keyState->isKeyDown(button) && onHotkey(button, pressed, m_keyState->pollActiveModifiers()))
+  if (!held && onHotkey(button, pressed, m_keyState->pollActiveModifiers()))
     return;
   m_keyState->sendCapturedKey(getEventTarget(), button, key, pressed);
 }
@@ -832,8 +825,10 @@ void EiComputer::resetKeyboard()
   m_pressedHotkeys.clear();
   if (m_isPrimary)
     m_keyState->endCapture(getEventTarget());
-  else
+  else {
+    m_injectedKeys.reset();
     m_keyState->updateKeyState();
+  }
 }
 
 void EiComputer::onButtonEvent(ei_event *event)
@@ -992,10 +987,8 @@ void EiComputer::handlePortalSessionClosed()
   // Portal may or may not EI_EVENT_DISCONNECT us before sending the DBus Closed
   // signal. Let's clean up either way.
   LOG_DEBUG("eis handling portal session closed");
-  resetKeyboard();
-  cancelIdleEmulationTimer();
-  m_isEmulating = false;
   cleanupEi();
+  resetKeyboard();
   initEi();
 }
 
@@ -1077,16 +1070,19 @@ void EiComputer::handleSystemEvent(const Event &)
       LOG_DEBUG("device %s is paused", ei_device_get_name(device));
       if (device == m_eiKeyboard)
         resetKeyboard();
-      m_isEmulating = false;
-      // a paused device is reset to neutral by the EIS side and sends no
-      // further events, so the releases for held buttons never arrive
-      updateButtons();
-      cancelIdleEmulationTimer();
+      m_emulating.erase(device);
+      // EIS resets only this device to neutral, without sending releases.
+      if (device == m_eiPointer || device == m_eiAbs)
+        updateButtons();
       break;
     case EI_EVENT_DEVICE_RESUMED:
       LOG_DEBUG("device %s is resumed", ei_device_get_name(device));
-      if (!m_isPrimary && m_isOnComputer) {
-        ensureEmulating();
+      if (!m_isPrimary) {
+        const bool resumed = m_emulating.try_emplace(device, false).second;
+        // The key mapper may have seen events while EIS rejected input.
+        // Start neutral and let the next chord supply its own modifiers.
+        if (resumed && device == m_eiKeyboard)
+          resetKeyboard();
       }
       break;
     case EI_EVENT_KEYBOARD_MODIFIERS:

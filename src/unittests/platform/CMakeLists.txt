@@ -41,6 +41,11 @@ elseif(UNIX)
       SOURCE EiKeyStateTests.cpp
       WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/src/lib/platform"
     )
+    pkg_check_modules(LIBEIS QUIET IMPORTED_TARGET libeis-1.0)
+    if(LIBEIS_FOUND)
+      target_link_libraries(EiKeyStateTests PkgConfig::LIBEIS)
+      target_compile_definitions(EiKeyStateTests PRIVATE HAVE_LIBEIS)
+    endif()
   endif()
 
   if (BUILD_X11_SUPPORT)

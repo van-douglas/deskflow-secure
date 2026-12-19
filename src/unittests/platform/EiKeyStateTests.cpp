@@ -15,6 +15,10 @@
 #include <QTemporaryFile>
 
 #include <cstdint>
+#ifdef HAVE_LIBEIS
+#include <libeis.h>
+#include <memory>
+#endif
 
 namespace {
 class TestAppUtil : public AppUtil
@@ -42,6 +46,7 @@ xkb_keycodes "test" {
     maximum = 255;
     <LCTL> = 37;
     <AC01> = 38;
+    <AB03> = 54;
     <LFSH> = 50;
     <NMLK> = 77;
 };
@@ -65,6 +70,7 @@ xkb_compat "test" {
 xkb_symbols "test" {
     key <LCTL> { [ Control_L ] };
     key <AC01> { [ a ] };
+    key <AB03> { [ c ] };
     modifier_map Control { <LCTL> };
     key <LFSH> { [ Shift_L ] };
     key <NMLK> { [ Num_Lock ] };
@@ -240,6 +246,48 @@ void EiKeyStateTests::physicalCtrlBetweenModifierReports()
   QCOMPARE(server.pollActiveModifiers(), 0u);
 }
 
+void EiKeyStateTests::ctrlHeldAcrossEmptyModifierReport()
+{
+  TestAppUtil appUtil;
+  EventQueue queue;
+  RecordedKeys server(queue);
+  RecordedKeys client(queue);
+  QTemporaryFile file;
+  QVERIFY(file.open());
+  QCOMPARE(file.write(TestKeymap, sizeof(TestKeymap) - 1), sizeof(TestKeymap) - 1);
+  QVERIFY(file.flush());
+  server.init(file.handle(), file.size());
+  client.init(file.handle(), file.size());
+  client.updateKeyMap();
+  client.updateKeyState();
+
+  constexpr KeyButton cKeycode = 54;
+  auto relay = [&](KeyButton button, bool pressed) {
+    const auto key = server.mapKeyFromKeyval(button);
+    server.updateXkbState(button, pressed);
+    server.sendCapturedKey(nullptr, button, key, pressed);
+    const auto &event = server.keys.back();
+    if (event.pressed)
+      client.fakeKeyDown(event.id, event.mask, event.button, "");
+    else
+      client.fakeKeyUp(event.button);
+  };
+
+  relay(LeftCtrlKeycode, true);
+  // The screen transition can be processed after capture has already begun.
+  server.updateKeyState();
+  QCOMPARE(server.pollActiveModifiers(), KeyModifierControl);
+  server.updateCaptureModifiers(0, 0, 0, 0);
+  relay(cKeycode, true);
+  relay(cKeycode, false);
+  relay(LeftCtrlKeycode, false);
+  relay(cKeycode, true);
+  relay(cKeycode, false);
+  QCOMPARE(client.injected, (std::vector<int>{29, 46, -46, -29, 46, -46}));
+  QCOMPARE(server.pollActiveModifiers(), 0u);
+  QVERIFY(!client.hasHeldKeys());
+}
+
 void EiKeyStateTests::captureInterruptedWithKeysDown()
 {
   TestAppUtil appUtil;
@@ -300,5 +348,99 @@ void EiKeyStateTests::heldShortcutRemainsActiveUntilRelease()
   QVERIFY(client.fakeKeyUp(LeftCtrlKeycode));
   QVERIFY(!client.hasHeldKeys());
 }
+
+#ifdef HAVE_LIBEIS
+void EiKeyStateTests::clientKeyboardPauseAndLeave()
+{
+  TestAppUtil appUtil;
+  EventQueue queue;
+  std::unique_ptr<eis, decltype(&eis_unref)> server(eis_new(nullptr), eis_unref);
+  std::unique_ptr<eis_device, decltype(&eis_device_unref)> keyboard(nullptr, eis_device_unref);
+  QVERIFY(server);
+  QCOMPARE(eis_setup_backend_fd(server.get()), 0);
+  QTemporaryFile file;
+  QVERIFY(file.open());
+  QCOMPARE(file.write(TestKeymap, sizeof(TestKeymap)), sizeof(TestKeymap));
+  QVERIFY(file.flush());
+
+  // Use a private socket pair and defer opening the actual desktop portal.
+  deskflow::EiComputer client(false, &queue, true, true);
+  deskflow::EiComputer::EiConnectInfo info{eis_backend_fd_add_client(server.get())};
+  QVERIFY(info.m_fd >= 0);
+  QVERIFY(queue.dispatchEvent(Event(EventTypes::EIConnected, client.getEventTarget(), &info)));
+  std::vector<int> keys;
+  auto dispatch = [&] {
+    queue.dispatchEvent(Event(EventTypes::System, queue.getSystemTarget()));
+    eis_dispatch(server.get());
+    while (auto *event = eis_get_event(server.get())) {
+      switch (eis_event_get_type(event)) {
+      case EIS_EVENT_CLIENT_CONNECT: {
+        auto *peer = eis_event_get_client(event);
+        eis_client_connect(peer);
+        auto *seat = eis_client_new_seat(peer, "test");
+        eis_seat_configure_capability(seat, EIS_DEVICE_CAP_KEYBOARD);
+        eis_seat_add(seat);
+        eis_seat_unref(seat);
+        break;
+      }
+      case EIS_EVENT_SEAT_BIND: {
+        keyboard.reset(eis_seat_new_device(eis_event_get_seat(event)));
+        eis_device_configure_type(keyboard.get(), EIS_DEVICE_TYPE_VIRTUAL);
+        eis_device_configure_name(keyboard.get(), "test keyboard");
+        eis_device_configure_capability(keyboard.get(), EIS_DEVICE_CAP_KEYBOARD);
+        auto *keymap = eis_device_new_keymap(keyboard.get(), EIS_KEYMAP_TYPE_XKB, file.handle(), file.size());
+        eis_keymap_add(keymap);
+        eis_keymap_unref(keymap);
+        eis_device_add(keyboard.get());
+        eis_device_resume(keyboard.get());
+        break;
+      }
+      case EIS_EVENT_KEYBOARD_KEY: {
+        const auto code = static_cast<int>(eis_event_keyboard_get_key(event));
+        keys.push_back(eis_event_keyboard_get_key_is_press(event) ? code : -code);
+        break;
+      }
+      default:
+        break;
+      }
+      eis_event_unref(event);
+    }
+  };
+
+  QTRY_VERIFY_WITH_TIMEOUT((dispatch(), keyboard != nullptr), 1000);
+  dispatch();
+  client.enter();
+  client.fakeKeyDown('a', 0, AKeycode, "");
+  client.fakeKeyUp(AKeycode);
+  dispatch();
+  QCOMPARE(keys, (std::vector<int>{30, -30}));
+
+  // Ctrl arrives while the keyboard is unavailable. On resume, the next
+  // letter must be modified even though no Ctrl press reached the compositor.
+  eis_device_pause(keyboard.get());
+  dispatch();
+  client.fakeKeyDown(kKeyControl_L, KeyModifierControl, LeftCtrlKeycode, "");
+  dispatch();
+  eis_device_resume(keyboard.get());
+  dispatch();
+  client.fakeKeyDown('a', KeyModifierControl, AKeycode, "");
+  client.fakeKeyUp(AKeycode);
+  client.fakeKeyUp(LeftCtrlKeycode);
+  dispatch();
+  QCOMPARE(keys, (std::vector<int>{30, -30, 29, 30, -29, -30}));
+
+  // Leave after the logical key map was cleared. The compositor still needs
+  // the actual Ctrl release before emulation stops.
+  client.fakeKeyDown(kKeyControl_L, KeyModifierControl, LeftCtrlKeycode, "");
+  client.updateKeyState();
+  client.leave();
+  client.enter();
+  client.fakeKeyDown('a', 0, AKeycode, "");
+  client.fakeKeyUp(AKeycode);
+  client.leave();
+  dispatch();
+  QCOMPARE(keys, (std::vector<int>{30, -30, 29, 30, -29, -30, 29, -29, 30, -30}));
+}
+#endif
 
 QTEST_MAIN(EiKeyStateTests)

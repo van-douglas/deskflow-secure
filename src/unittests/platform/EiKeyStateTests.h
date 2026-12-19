@@ -19,7 +19,11 @@ private Q_SLOTS:
   void initTestCase();
   void captureModifiersWithoutKeyDown();
   void physicalCtrlBetweenModifierReports();
+  void ctrlHeldAcrossEmptyModifierReport();
   void captureInterruptedWithKeysDown();
+#ifdef HAVE_LIBEIS
+  void clientKeyboardPauseAndLeave();
+#endif
   void releaseMatchesPhysicalPress();
   void heldShortcutRemainsActiveUntilRelease();
   void clearStaleModifiers_shiftDownAndNumLockOn_shiftClearedAndNumLockPreserved();

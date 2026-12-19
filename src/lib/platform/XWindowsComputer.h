@@ -191,6 +191,7 @@ private:
 
   // hot key stuff
   HotKeyMap m_hotKeys;
+  std::map<unsigned int, uint32_t> m_pressedHotkeys;
   HotKeyIDList m_oldHotKeyIDs;
   HotKeyToIDMap m_hotKeyToIDMap;
 

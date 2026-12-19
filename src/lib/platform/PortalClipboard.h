@@ -65,7 +65,7 @@ public:
   /// \p mime to the portal-provided fd. Always calls write_done.
   static void serveSelectionTransfer(EiClipboard *cache, XdpSession *session, const char *mime, uint32_t serial);
 
-  /// Read every supported format offered by the portal into the cache.
+  /// On Linux, read one supported format for this gesture.
   /// Returns true if any data was deposited.
   static bool
   readSelectionIntoCache(EiClipboard *cache, XdpSession *session, const char *const *mimeTypes, qint64 maxBytes);

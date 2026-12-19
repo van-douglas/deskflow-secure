@@ -1,17 +1,21 @@
 // SPDX-FileCopyrightText: (C) 2026 Deskflow Developers
 // SPDX-License-Identifier: GPL-2.0-only WITH LicenseRef-OpenSSL-Exception
 
+#include "Desktop.h"
 #include "Protocol.h"
 #include "base/DirectionTypes.h"
 #include "base/EventQueue.h"
+#include "base/Log.h"
+#include "common/ClipboardShortcut.h"
 #include "common/PlatformInfo.h"
 #include "common/Settings.h"
 #include "deskflow/IPlatformComputer.h"
 #include "deskflow/unix/AppUtilUnix.h"
+#include <QDeadlineTimer>
 #include <QScopeGuard>
+#include <bitset>
 #include <cstring>
 #include <thread>
-#include <bitset>
 #ifdef HAVE_LIBPORTAL_CLIPBOARD
 #include "platform/PortalClipboard.h"
 #endif
@@ -102,6 +106,98 @@ struct Controller
   bool enabled = false;
   std::bitset<256> buttons{};
 
+  uint32_t stopKey = 0;
+  uint32_t sendKey = 0;
+  bool sendHeld = false;
+  bool connected = false;
+  bool started = false;
+  std::bitset<IKeyState::s_numButtons> remoteKeys{};
+  QDeadlineTimer injected{};
+
+  bool configure(const Message &request)
+  {
+    const bool hadKeyboard = access.keyboard();
+    const bool hadClipboard = access.clipboard();
+    if (!access.update(request, primary))
+      return false;
+    if (!access.pointer()) {
+      release();
+      // A portal grant lasts for the whole session. Close the workers
+      // when the last verified peer leaves, including on revoked trust.
+      return !connected;
+    }
+    if (connected) {
+      if (hadKeyboard != access.keyboard() || hadClipboard != bool(access.clipboard())) {
+        LOG_WARN("Desktop permissions changed. Restart sharing to use the new permissions.");
+        return false;
+      }
+      return true;
+    }
+    connected = true;
+    if (enabled)
+      startSession();
+    return true;
+  }
+
+  void startSession()
+  {
+    if (std::exchange(started, true))
+      return;
+    // The client receives its peer grant before Enable initializes the
+    // native key map. XGrabKey needs that map to resolve the shortcut.
+    stopKey = device.registerHotKey(kKeyEscape, KeyModifierControl | KeyModifierAlt | KeyModifierShift);
+    if (!stopKey)
+      LOG_WARN("Emergency stop shortcut unavailable. Use Stop in the Deskflow window.");
+    if (access.clipboard()) {
+      const auto chord = Settings::value(Settings::Core::ClipboardShortcut).toString();
+      if (clipboardShortcuts().contains(chord)) {
+        const auto mask = KeyModifierControl | (chord.startsWith("Ctrl+Alt+") ? KeyModifierAlt : KeyModifierSuper);
+        sendKey = device.registerHotKey(chord.back().toLower().unicode(), mask);
+      }
+      if (!sendKey)
+        LOG_WARN("Clipboard shortcut unavailable. Choose another shortcut in Preferences.");
+    }
+#if WINAPI_LIBEI
+    if (auto *ei = dynamic_cast<EiComputer *>(&device))
+      ei->startPortal(access.keyboard(), access.clipboard());
+#endif
+  }
+
+  bool localShortcut(const Event &event, EventQueue &queue)
+  {
+    const bool down = event.getType() == EventTypes::PrimaryComputerHotkeyDown;
+    if (!down && event.getType() != EventTypes::PrimaryComputerHotkeyUp)
+      return false;
+    const auto id = static_cast<const IPrimaryComputer::HotKeyInfo *>(event.getData())->m_id;
+    if (id && id == stopKey) {
+      if (down) {
+        input().requests.stop();
+        input().events.stop();
+        portal().requests.stop();
+        LOG_INFO("Emergency stop requested");
+        queue.addEvent(Event(EventTypes::Quit));
+      }
+      return true;
+    }
+    if (!id || id != sendKey)
+      return false;
+    // Reject repeats and shortcuts produced by this client's own input
+    // injection. The core has no operation for requesting a local copy.
+    if (std::exchange(sendHeld, down) || !down || !enabled || !access.clipboard() ||
+        (!primary && (remoteKeys.any() || !injected.hasExpired())))
+      return true;
+    bool sent = false;
+#if WINAPI_LIBEI
+    if (auto *ei = dynamic_cast<EiComputer *>(&device))
+      sent = ei->sendPortalClipboard();
+    else
+#endif
+      sent = portal().call(Message(Op::Capture)).args[0];
+    if (!sent)
+      LOG_WARN("Clipboard item unavailable. Check permissions and move to the destination before sending.");
+    return true;
+  }
+
   void release()
   {
     if (primary || !enabled)
@@ -125,19 +221,16 @@ struct Controller
 
     switch (request.op) {
     case Peers:
-      if (!access.update(request, primary))
-        return false;
-      if (!access.pointer())
-        release();
-      else if (!primary && enabled && !access.keyboard())
-        device.fakeAllKeysUp();
-      break;
+      return configure(request);
     case Enable:
       if (!primary && !access.pointer())
         break;
-      if (!enabled)
+      if (!enabled) {
+        if (connected)
+          startSession();
         device.enable();
-      enabled = true;
+        enabled = true;
+      }
       break;
     case Disable:
       release();
@@ -186,7 +279,7 @@ struct Controller
         out[0] = device.registerHotKey(a, b);
       break;
     case Unregister:
-      if (primary)
+      if (primary && uint32_t(a) != stopKey && uint32_t(a) != sendKey)
         device.unregisterHotKey(a);
       break;
     case Begin:
@@ -245,6 +338,8 @@ struct Controller
           bytes.contains('\0'))
         return false;
       if (enabled && access.keyboard()) {
+        remoteKeys.set(c);
+        injected.setRemainingTime(500);
         if (request.op == Repeat)
           out[0] = device.fakeKeyRepeat(a, b, d, c, bytes.toStdString());
         else
@@ -254,10 +349,13 @@ struct Controller
     case KeyUp:
       if (primary || a < 0 || a >= IKeyState::s_numButtons)
         return false;
-      if (enabled && access.keyboard())
+      if (enabled && access.keyboard()) {
         out[0] = device.fakeKeyUp(a);
+        remoteKeys.reset(a);
+      }
       break;
     case Release:
+      remoteKeys.reset();
       if (!primary && enabled)
         device.fakeAllKeysUp();
       break;
@@ -328,7 +426,7 @@ struct Controller
     }
     case Claim:
 #if WINAPI_LIBEI
-      if (!primary && access.clipboard()) {
+      if (access.clipboard()) {
         if (auto *ei = dynamic_cast<EiComputer *>(&device))
           ei->claimPortalClipboard();
       }
@@ -344,6 +442,7 @@ struct Controller
 
 bool inputWorker(bool primary, Link &link)
 {
+  clipboardLimit();
   EventQueue queue;
   AppUtilUnix util(&queue);
   std::unique_ptr<IPlatformComputer> computer;
@@ -375,7 +474,7 @@ bool inputWorker(bool primary, Link &link)
     };
 #endif
 #if WINAPI_LIBEI
-    computer = std::make_unique<EiComputer>(primary, &queue, true);
+    computer = std::make_unique<EiComputer>(primary, &queue, true, true);
 #endif
   } else {
 #if WINAPI_XWINDOWS
@@ -390,7 +489,11 @@ bool inputWorker(bool primary, Link &link)
   auto quit = [&] { queue.addEvent(Event(EventTypes::Quit)); };
   std::atomic_bool pending = false;
   queue.addHandler(EventTypes::Unknown, computer->getEventTarget(), [&](const Event &event) {
-    if (!forward(event, controller.access, primary, link.events))
+    if (event.getType() == EventTypes::ComputerSuspend || event.getType() == EventTypes::PrimaryScreenSaverActivated) {
+      quit();
+      return;
+    }
+    if (!controller.localShortcut(event, queue) && !forward(event, controller.access, primary, link.events))
       quit();
   });
   queue.addHandler(EventTypes::DesktopRequest, &link, [&](const Event &event) {

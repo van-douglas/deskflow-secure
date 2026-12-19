@@ -42,7 +42,7 @@ struct ScrollRemainder
 
 namespace deskflow {
 
-EiComputer::EiComputer(bool isPrimary, IEventQueue *events, bool usePortal)
+EiComputer::EiComputer(bool isPrimary, IEventQueue *events, bool usePortal, bool deferPortal)
     : PlatformComputer{events},
       m_isPrimary{isPrimary},
       m_events{events},
@@ -61,20 +61,15 @@ EiComputer::EiComputer(bool isPrimary, IEventQueue *events, bool usePortal)
     m_events->addHandler(EventTypes::EIConnected, getEventTarget(), [this](const auto &e) {
       handleConnectedToEisEvent(e);
     });
-    if (isPrimary) {
-      // Portal input capture manages its own clipboard
-      m_portalInputCapture = new PortalInputCapture(this, m_events);
-#ifdef HAVE_LIBPORTAL_SHORTCUTS
-      m_portalGlobalShortcuts = new PortalGlobalShortcuts(this, m_events);
-#endif
-    } else {
+    m_managed = deferPortal;
+    if (!isPrimary) {
       m_events->addHandler(EventTypes::EISessionClosed, getEventTarget(), [this](const auto &) {
         handlePortalSessionClosed();
       });
-      m_portalRemoteDesktop = new PortalRemoteDesktop(this, m_events);
-      // Create clipboard for remote desktop (secondary computer)
       m_clipboard = new EiClipboard(kClipboardClipboard);
     }
+    if (!deferPortal)
+      startPortal(true, true);
   } else {
     // Note: socket backend does not support reconnections
     if (auto rc = ei_setup_backend_socket(m_ei, nullptr); rc != 0) {
@@ -89,6 +84,36 @@ EiComputer::EiComputer(bool isPrimary, IEventQueue *events, bool usePortal)
   if (Settings::value(Settings::Core::PreventSleep).toBool()) {
     m_powerManager.disableSleep();
   }
+}
+
+void EiComputer::startPortal(bool keyboard, bool clipboard)
+{
+  m_keyboardAllowed = keyboard;
+  m_clipboardAllowed = clipboard;
+#ifdef Q_OS_LINUX
+  // A restore token can skip a desktop consent prompt. Never restore a
+  // session that used a different device set or an unscoped legacy token.
+  if (m_managed) {
+    const auto &scope = m_isPrimary ? Settings::Server::XdpRestorePermissions : Settings::Client::XdpRestorePermissions;
+    const int permissions = 1 | (keyboard ? 2 : 0) | (clipboard ? 4 : 0);
+    if (Settings::value(scope).toInt() != permissions) {
+      Settings::setValue(
+          m_isPrimary ? Settings::Server::XdpRestoreToken : Settings::Client::XdpRestoreToken, QVariant()
+      );
+      Settings::setValue(scope, permissions);
+    }
+  }
+#endif
+  if (m_isPrimary)
+    m_portalInputCapture = new PortalInputCapture(this, m_events);
+  else
+    m_portalRemoteDesktop = new PortalRemoteDesktop(this, m_events);
+#ifdef HAVE_LIBPORTAL_SHORTCUTS
+  if (m_isPrimary || m_managed) {
+    m_portalGlobalShortcuts = new PortalGlobalShortcuts(this, m_events);
+    updatePortalGlobalShortcuts();
+  }
+#endif
 }
 
 EiComputer::~EiComputer()
@@ -520,8 +545,17 @@ bool EiComputer::setClipboard(ClipboardID id, const IClipboard *clipboard)
   return ok;
 }
 
+bool EiComputer::sendPortalClipboard() const
+{
+  if (m_portalInputCapture)
+    return m_portalInputCapture->sendClipboard();
+  return m_portalRemoteDesktop && m_portalRemoteDesktop->sendClipboard();
+}
+
 void EiComputer::claimPortalClipboard()
 {
+  if (m_portalInputCapture)
+    m_portalInputCapture->claimClipboard();
   if (m_portalRemoteDesktop)
     m_portalRemoteDesktop->claimClipboard();
 }
@@ -635,7 +669,7 @@ void EiComputer::addDevice(struct ei_device *device)
     m_eiPointer = ei_device_ref(device);
   }
 
-  if (!m_eiKeyboard && ei_device_has_capability(device, EI_DEVICE_CAP_KEYBOARD)) {
+  if (m_keyboardAllowed && !m_eiKeyboard && ei_device_has_capability(device, EI_DEVICE_CAP_KEYBOARD)) {
     m_eiKeyboard = ei_device_ref(device);
 
     if (auto keymap = ei_device_keyboard_get_keymap(device);
@@ -751,27 +785,28 @@ ButtonID EiComputer::mapButtonFromEvdev(ei_event *event) const
   return kButtonNone;
 }
 
-bool EiComputer::onHotkey(KeyID keyid, bool isPressed, KeyModifierMask mask)
+bool EiComputer::onHotkey(KeyButton button, bool isPressed, KeyModifierMask mask)
 {
-  // Check if the keyid is registered as a hotkey
-  // This is the implementation if InputCapture is active. If InputCapture is not active,
-  // the hotkey is handled by the portal and we don't get here.
-
-  auto it = m_hotkeys.find(keyid);
-
-  if (it == m_hotkeys.end()) {
-    return false;
-  }
-
-  // Note: our mask (see on_key_event) only contains some modifiers
-  // but we don't put a limitation on modifiers in the hotkeys. So some
-  // key combinations may not work correctly, more effort is needed here.
-  if (auto id = it->second.findByMask(mask); id != 0) {
-    EventTypes type = isPressed ? EventTypes::PrimaryComputerHotkeyDown : EventTypes::PrimaryComputerHotkeyUp;
-    sendEvent(type, HotKeyInfo::alloc(id));
+  // Keep the binding from the physical down event. Modifiers can be
+  // released before the letter, and an auto-repeat is not a new gesture.
+  if (const auto held = m_pressedHotkeys.find(button); held != m_pressedHotkeys.end()) {
+    if (!isPressed) {
+      sendEvent(EventTypes::PrimaryComputerHotkeyUp, HotKeyInfo::alloc(held->second));
+      m_pressedHotkeys.erase(held);
+    }
     return true;
   }
-  return false;
+  if (!isPressed || m_hotkeys.empty())
+    return false;
+  const auto binding = m_hotkeys.find(m_keyState->mapKeyFromKeyval(button, true));
+  if (binding == m_hotkeys.end())
+    return false;
+  const auto id = binding->second.findByMask(mask);
+  if (!id)
+    return false;
+  m_pressedHotkeys.emplace(button, id);
+  sendEvent(EventTypes::PrimaryComputerHotkeyDown, HotKeyInfo::alloc(id));
+  return true;
 }
 
 void EiComputer::onKeyEvent(ei_event *event)
@@ -785,13 +820,16 @@ void EiComputer::onKeyEvent(ei_event *event)
   m_keyState->updateXkbState(button, pressed);
 
   // A hotkey matched only after the press must not swallow its release.
-  if (!m_keyState->isKeyDown(button) && onHotkey(key, pressed, m_keyState->pollActiveModifiers()))
+  if (!m_keyState->isKeyDown(button) && onHotkey(button, pressed, m_keyState->pollActiveModifiers()))
     return;
   m_keyState->sendCapturedKey(getEventTarget(), button, key, pressed);
 }
 
 void EiComputer::resetKeyboard()
 {
+  for (const auto &[button, id] : m_pressedHotkeys)
+    sendEvent(EventTypes::PrimaryComputerHotkeyUp, HotKeyInfo::alloc(id));
+  m_pressedHotkeys.clear();
   if (m_isPrimary)
     m_keyState->endCapture(getEventTarget());
   else
@@ -982,10 +1020,16 @@ void EiComputer::handleSystemEvent(const Event &)
     case EI_EVENT_SEAT_ADDED:
       if (!m_eiSeat) {
         m_eiSeat = ei_seat_ref(seat);
-        ei_seat_bind_capabilities(
-            m_eiSeat, EI_DEVICE_CAP_POINTER, EI_DEVICE_CAP_POINTER_ABSOLUTE, EI_DEVICE_CAP_KEYBOARD,
-            EI_DEVICE_CAP_BUTTON, EI_DEVICE_CAP_SCROLL, nullptr
-        );
+        if (m_keyboardAllowed)
+          ei_seat_bind_capabilities(
+              m_eiSeat, EI_DEVICE_CAP_POINTER, EI_DEVICE_CAP_POINTER_ABSOLUTE, EI_DEVICE_CAP_KEYBOARD,
+              EI_DEVICE_CAP_BUTTON, EI_DEVICE_CAP_SCROLL, nullptr
+          );
+        else
+          ei_seat_bind_capabilities(
+              m_eiSeat, EI_DEVICE_CAP_POINTER, EI_DEVICE_CAP_POINTER_ABSOLUTE, EI_DEVICE_CAP_BUTTON,
+              EI_DEVICE_CAP_SCROLL, nullptr
+          );
         LOG_DEBUG("ei: using seat %s", ei_seat_get_name(m_eiSeat));
         // we don't care about touch
       }
@@ -1006,6 +1050,11 @@ void EiComputer::handleSystemEvent(const Event &)
       }
       break;
     case EI_EVENT_DISCONNECT:
+      if (m_managed) {
+        resetKeyboard();
+        m_events->addEvent(Event(EventTypes::Quit));
+        break;
+      }
       // We're using libei which emulates the various seat/device remove events
       // so by the time we get here our EiComputer should be in a neutral state.
       //

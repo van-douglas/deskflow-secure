@@ -30,7 +30,7 @@ public:
   Use \c window as the window that owns or interacts with the
   clipboard identified by \c id.
   */
-  XWindowsClipboard(Display *, Window window, ClipboardID id);
+  XWindowsClipboard(Display *, Window window, ClipboardID id, bool singleFormat = false);
   XWindowsClipboard(XWindowsClipboard const &) = delete;
   XWindowsClipboard(XWindowsClipboard &&) = delete;
   ~XWindowsClipboard() override;
@@ -224,6 +224,7 @@ protected:
   class Reply
   {
   public:
+    ~Reply();
     Reply(Window, Atom target, ::Time);
     Reply(Window, Atom target, ::Time, Atom property, const std::string &data, Atom type, int format);
 
@@ -286,6 +287,7 @@ private:
   Display *m_display;
   Window m_window;
   ClipboardID m_id;
+  bool m_singleFormat;
   Atom m_selection;
   mutable std::mutex m_mutex;
   mutable bool m_open = false;

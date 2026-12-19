@@ -1,8 +1,11 @@
 // SPDX-FileCopyrightText: (C) 2026 Deskflow Developers
 // SPDX-License-Identifier: GPL-2.0-only WITH LicenseRef-OpenSSL-Exception
 
+#include "Desktop.h"
 #include "Protocol.h"
 #include "base/SensitiveData.h"
+#include "common/Settings.h"
+#include <algorithm>
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -47,6 +50,17 @@ Message Link::call(Message request, bool allowFd)
   return reply;
 }
 
+int clipboardLimit()
+{
+  // Each process reads the local opt-in before the clipboard sandbox
+  // closes access to settings. Changes require a fresh sharing session.
+  static const int limit =
+      Settings::value(Settings::Server::EnableClipboard).toBool()
+          ? std::clamp(Settings::value(Settings::Server::ClipboardSize).toInt(), 0, 64) * 1024 * 1024
+          : 0;
+  return limit;
+}
+
 bool Access::update(const Message &message, bool primary)
 {
   *this = {};
@@ -69,7 +83,7 @@ bool Access::update(const Message &message, bool primary)
     m_pointer = true;
     m_keyboard |= it->keyboard;
     if (it->clipboard)
-      m_clipboard = message.args[0];
+      m_clipboard = std::min(message.args[0], clipboardLimit());
   }
   return true;
 }

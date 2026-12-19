@@ -24,6 +24,7 @@ void finish();
 int runWorker(Role role, bool primary);
 IPlatformComputer *create(bool primary, IEventQueue *events);
 bool isolated();
+int clipboardLimit();
 std::string language();
 std::vector<std::string> layouts();
 } // namespace deskflow::desktop

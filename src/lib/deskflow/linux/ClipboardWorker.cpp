@@ -22,7 +22,6 @@
 #if WINAPI_XWINDOWS
 #include "platform/XWindowsClipboard.h"
 #include "platform/XWindowsUtil.h"
-#include <X11/extensions/Xfixes.h>
 #endif
 
 namespace deskflow::desktop {
@@ -33,40 +32,52 @@ struct Selections
   Link &link;
   Access access{};
   uint32_t sequence = 0;
-  Clipboard cache;
+  // Only the input worker can capture a selection. The network core may
+  // take the sealed snapshot once, never open the live desktop clipboard.
+  Clipboard received;
+  Clipboard pending;
+  local::Fd snapshot;
   bool importing = false;
   bool active = false;
-  QDeadlineTimer valid[kClipboardEnd];
+  bool offering = false;
+  QDeadlineTimer valid;
   QDeadlineTimer transferTimeout;
-  std::array<bool, kClipboardEnd> timed{};
+
+  void cancelSend()
+  {
+    importing = false;
+    pending.clear();
+    snapshot = local::Fd();
+  }
+
   void expire()
   {
-    if (importing && transferTimeout.hasExpired()) {
-      importing = false;
-      cache.clear();
-    }
-    for (ClipboardID id = 0; id < kClipboardEnd; ++id) {
-      if (!timed[id] || !valid[id].hasExpired())
-        continue;
-      timed[id] = false;
-      if (id == kClipboardClipboard && displayFd < 0 && !importing)
-        cache.clear();
+    if ((importing || snapshot) && transferTimeout.hasExpired())
+      cancelSend();
+    if (!offering || !valid.hasExpired())
+      return;
+    offering = false;
+    received.clear();
 #if WINAPI_XWINDOWS
-      if (display && selections[id]) {
-        auto atom = selections[id]->getSelection();
-        if (XGetSelectionOwner(display, atom) == window) {
-          XSetSelectionOwner(display, atom, None, CurrentTime);
-          selections[id]->lost(CurrentTime);
-        }
-      }
-#endif
+    if (selection && XGetSelectionOwner(display, selection->getSelection()) == window) {
+      XSetSelectionOwner(display, selection->getSelection(), None, CurrentTime);
+      selection->lost(CurrentTime);
+      XFlush(display);
     }
+#endif
   }
-  bool notify(ClipboardID id)
+
+  bool commit()
   {
-    timed[id] = true;
-    valid[id].setRemainingTime(60000);
-    std::array<int32_t, 4> args{id, int(sequence)};
+    importing = false;
+    const auto clear = qScopeGuard([&] { pending.clear(); });
+    if (transferTimeout.hasExpired() || !pending.safeToShare())
+      return false;
+    auto contents = pending.marshall();
+    const auto wipe = qScopeGuard([&] { wipeString(contents); });
+    if (contents.size() > size_t(access.clipboard()) || !(snapshot = seal(contents)))
+      return false;
+    std::array<int32_t, 4> args{kClipboardClipboard, int(sequence)};
     return link.events.send(
         static_cast<uint32_t>(EventTypes::ClipboardGrabbed),
         QByteArray(reinterpret_cast<const char *>(args.data()), sizeof(args))
@@ -77,17 +88,33 @@ struct Selections
 #if WINAPI_XWINDOWS
   Display *display = nullptr;
   Window window = 0;
-  int fixes = -1;
-  std::unique_ptr<XWindowsClipboard> selections[kClipboardEnd];
+  std::unique_ptr<XWindowsClipboard> selection;
+
+  bool capture()
+  {
+    if (!selection || !access.clipboard() || snapshot)
+      return false;
+    const auto atom = selection->getSelection();
+    const auto owner = XGetSelectionOwner(display, atom);
+    if (!owner || owner == window)
+      return false;
+    transferTimeout.setRemainingTime(3000);
+    // Destroy the X11 conversion cache as soon as this read completes.
+    XWindowsClipboard source(display, window, kClipboardClipboard, true);
+    const auto now = XWindowsUtil::getCurrentTime(display, window);
+    if (!IClipboard::copy(&pending, &source, now) || XGetSelectionOwner(display, atom) != owner) {
+      cancelSend();
+      return false;
+    }
+    return commit();
+  }
+
   bool openDisplay()
   {
     auto name = Settings::value(Settings::Core::Display).toString().toLocal8Bit();
     display = XOpenDisplay(name.isEmpty() ? nullptr : name.constData());
     if (!display)
       return false;
-    int error;
-    if (!XFixesQueryExtension(display, &fixes, &error))
-      fixes = -1;
     displayFd = ConnectionNumber(display);
     window = XCreateSimpleWindow(display, DefaultRootWindow(display), 0, 0, 1, 1, 0, 0, 0);
     return window != 0;
@@ -100,31 +127,17 @@ struct Selections
     for (int i = 0; i < 64 && XPending(display); ++i) {
       XEvent event;
       XNextEvent(display, &event);
-      if (!access.clipboard())
+      if (!selection || !access.clipboard())
         continue;
-      for (ClipboardID id = 0; id < kClipboardEnd; ++id) {
-        auto &selection = selections[id];
-        if (!selection)
-          continue;
-        const auto &request = event.xselectionrequest;
-        if (event.type == SelectionRequest && !valid[id].hasExpired() && request.selection == selection->getSelection())
-          selection->addRequest(request.owner, request.requestor, request.target, request.time, request.property);
-        if (event.type == SelectionClear && event.xselectionclear.selection == selection->getSelection()) {
-          selection->lost(event.xselectionclear.time);
-          if (fixes < 0 && !notify(id))
-            return false;
-        }
-        if (fixes >= 0 && event.type == fixes + XFixesSelectionNotify) {
-          const auto *change = reinterpret_cast<XFixesSelectionNotifyEvent *>(&event);
-          if (change->selection == selection->getSelection() && change->owner && change->owner != window &&
-              XGetSelectionOwner(display, change->selection) == change->owner && !notify(id))
-            return false;
-        }
-        if (event.type == PropertyNotify && !valid[id].hasExpired() && event.xproperty.state == PropertyDelete)
-          selection->processRequest(event.xproperty.window, event.xproperty.time, event.xproperty.atom);
-        if (event.type == DestroyNotify)
-          selection->destroyRequest(event.xdestroywindow.window);
-      }
+      const auto &request = event.xselectionrequest;
+      if (event.type == SelectionRequest && !valid.hasExpired() && request.selection == selection->getSelection())
+        selection->addRequest(request.owner, request.requestor, request.target, request.time, request.property);
+      if (event.type == SelectionClear && event.xselectionclear.selection == selection->getSelection())
+        selection->lost(event.xselectionclear.time);
+      if (event.type == PropertyNotify && !valid.hasExpired() && event.xproperty.state == PropertyDelete)
+        selection->processRequest(event.xproperty.window, event.xproperty.time, event.xproperty.atom);
+      if (event.type == DestroyNotify)
+        selection->destroyRequest(event.xdestroywindow.window);
     }
     return true;
   }
@@ -132,18 +145,13 @@ struct Selections
   void reset()
   {
     active = false;
-    timed.fill(false);
-    for (auto &deadline : valid)
-      deadline = QDeadlineTimer();
-    importing = false;
-    cache.clear();
+    valid = QDeadlineTimer();
+    cancelSend();
+    offering = false;
+    received.clear();
 #if WINAPI_XWINDOWS
-    for (auto &selection : selections) {
-      if (!selection)
-        continue;
+    if (selection) {
       const auto atom = selection->getSelection();
-      if (fixes >= 0)
-        XFixesSelectSelectionInput(display, window, atom, 0);
       if (XGetSelectionOwner(display, atom) == window)
         XSetSelectionOwner(display, atom, None, CurrentTime);
       selection.reset();
@@ -176,42 +184,27 @@ struct Selections
     if (id < 0 || id >= kClipboardEnd)
       return false;
     const auto limit = access.clipboard();
-    if (!limit || (displayFd < 0 && id != kClipboardClipboard))
+    if (!limit || id != kClipboardClipboard || msg.op == Op::Grab)
       return true;
+    if (msg.op == Op::GetSelection) {
+      if (snapshot && !transferTimeout.hasExpired()) {
+        reply.args[0] = sequence;
+        reply.right = std::move(snapshot);
+      }
+      return true;
+    }
 
-    IClipboard *target = &cache;
+    IClipboard *target = &received;
     IClipboard::Time now = sequence;
 #if WINAPI_XWINDOWS
     if (display) {
-      target = selections[id].get();
+      target = selection.get();
       now = XWindowsUtil::getCurrentTime(display, window);
     }
 #endif
-    if (msg.op == Op::Grab) {
-      importing = false;
-      cache.clear();
-      timed[id] = true;
-      valid[id].setRemainingTime(60000);
-      if (displayFd >= 0 && target->open(now)) {
-        reply.args[0] = target->empty();
-        target->close();
-      }
-      return true;
-    }
     Clipboard temp;
     std::string data;
     const auto wipe = qScopeGuard([&] { wipeString(data); });
-    if (msg.op == Op::GetSelection) {
-      if (valid[id].hasExpired() || importing || !IClipboard::copy(&temp, target, now) || !temp.safeToShare())
-        return true;
-      data = temp.marshall();
-      if (data.size() <= size_t(limit) && access.clipboard()) {
-        reply.args[0] = temp.getTime();
-        reply.right = seal(data);
-      }
-      return true;
-    }
-
     if (!unseal(msg.right.get(), limit, data))
       return false;
     temp.unmarshall(data, now);
@@ -219,10 +212,9 @@ struct Selections
     const auto scrub = qScopeGuard([&] { wipeString(canonical); });
     if (canonical != data || !temp.safeToShare() || !access.clipboard())
       return true;
-    importing = false;
-    timed[id] = true;
-    valid[id].setRemainingTime(60000);
-    reply.args[0] = IClipboard::copy(target, &temp, now);
+    valid.setRemainingTime(60000);
+    offering = IClipboard::copy(target, &temp, now);
+    reply.args[0] = offering;
     reply.args[1] = reply.args[0] && displayFd < 0;
     return true;
   }
@@ -241,10 +233,10 @@ struct Selections
       wipeBytes(bytes.data(), bytes.size());
     });
     if (!receive) {
-      cache.open(0);
-      if (cache.has(format))
-        data = cache.get(format);
-      cache.close();
+      received.open(0);
+      if (received.has(format))
+        data = received.get(format);
+      received.close();
       bytes = PortalClipboard::encodeFormat(format, QByteArray::fromRawData(data.data(), data.size()));
       if (bytes.isEmpty() || bytes.size() > limit)
         return false;
@@ -287,9 +279,9 @@ struct Selections
       if (decoded.isEmpty() || decoded.size() > limit || !access.clipboard())
         return false;
       data = decoded.toStdString();
-      cache.open(sequence);
-      cache.add(format, data);
-      cache.close();
+      pending.open(sequence);
+      pending.add(format, data);
+      pending.close();
       return true;
     }
     return false;
@@ -309,35 +301,34 @@ struct Selections
     auto &result = reply.args[0];
     switch (msg.op) {
     case Op::ClearSelection:
-      cache.clear();
-      transferTimeout.setRemainingTime(2000);
-      result = importing = limit > 0;
+      if (!snapshot) {
+        pending.clear();
+        transferTimeout.setRemainingTime(3000);
+        result = importing = limit > 0;
+      }
       break;
     case Op::Import:
+      if (limit && importing && !transferTimeout.hasExpired() && !pending.safeToShare()) {
+        result = pipeTransfer(msg.right.get(), format, true, limit);
+        if (!result || !pending.safeToShare())
+          cancelSend();
+      }
+      break;
     case Op::Export:
-      if (limit && importing == (msg.op == Op::Import) &&
-          (importing ? !transferTimeout.hasExpired() : !valid[0].hasExpired()))
-        result = pipeTransfer(msg.right.get(), format, importing, limit);
+      if (limit && !valid.hasExpired())
+        result = pipeTransfer(msg.right.get(), format, false, limit);
       break;
-    case Op::Commit: {
-      if (!importing)
-        break;
-      importing = false;
-      auto contents = cache.marshall();
-      const auto wipe = qScopeGuard([&] { wipeString(contents); });
-      if (transferTimeout.hasExpired() || contents.size() > size_t(limit) || !cache.safeToShare())
-        cache.clear();
-      else
-        result = notify(kClipboardClipboard);
+    case Op::Commit:
+      if (importing)
+        result = commit();
       break;
-    }
     case Op::Formats:
-      if (!importing && limit && !valid[0].hasExpired() && cache.safeToShare()) {
-        cache.open(0);
+      if (limit && !valid.hasExpired() && received.safeToShare()) {
+        received.open(0);
         for (auto type : {Format::Text, Format::Bitmap})
-          if (cache.has(type))
+          if (received.has(type))
             result |= 1 << static_cast<int>(type);
-        cache.close();
+        received.close();
       }
       break;
     default:
@@ -356,8 +347,9 @@ bool clipboardWorker(bool primary, Link &link)
 {
   signal(SIGPIPE, SIG_IGN);
   Selections state(link);
+  const int localLimit = clipboardLimit();
 #if WINAPI_XWINDOWS
-  if (!platform::isWayland() && !state.openDisplay())
+  if (localLimit && !platform::isWayland() && !state.openDisplay())
     return false;
 #endif
 #ifdef HAVE_LIBPORTAL_CLIPBOARD
@@ -392,7 +384,12 @@ bool clipboardWorker(bool primary, Link &link)
       if (!msg.read(channel, 0, true))
         return false;
       Message reply(msg.op);
-      if (i) {
+#if WINAPI_XWINDOWS
+      if (i && msg.op == Op::Capture && state.display && !msg.right && msg.extra.isEmpty()) {
+        reply.args[0] = state.capture();
+      } else
+#endif
+          if (i) {
 #ifdef HAVE_LIBPORTAL_CLIPBOARD
         if (!state.bridge(msg, reply))
           return false;
@@ -405,19 +402,11 @@ bool clipboardWorker(bool primary, Link &link)
         state.reset();
         if (msg.right || !state.access.update(msg, primary))
           return false;
-        reply.args[0] = state.access.clipboard();
+        reply.args[0] = std::min(localLimit, state.access.clipboard());
         state.active = reply.args[0] > 0;
 #if WINAPI_XWINDOWS
         if (state.active && state.display)
-          for (ClipboardID id = 0; id < kClipboardEnd; ++id) {
-            state.selections[id] = std::make_unique<XWindowsClipboard>(state.display, state.window, id);
-            // Observe new local copies only after a grant. Do not export an
-            // existing selection just because a peer connected.
-            if (state.fixes >= 0)
-              XFixesSelectSelectionInput(
-                  state.display, state.window, state.selections[id]->getSelection(), XFixesSetSelectionOwnerNotifyMask
-              );
-          }
+          state.selection = std::make_unique<XWindowsClipboard>(state.display, state.window, kClipboardClipboard);
 #endif
       } else if (!state.control(msg, reply))
         return false;

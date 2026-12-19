@@ -35,8 +35,17 @@ dbus-daemon --config-file=/tmp/bus.conf --fork
 python3 /portal.py &
 portal=$!
 while ! test -f /tmp/ready; do kill -0 "$portal"; sleep 0.02; done
+export DBUS_SYSTEM_BUS_ADDRESS="$DBUS_SESSION_BUS_ADDRESS"
 export DESKFLOW_TEST_ISOLATED_WAYLAND=1
 # The confined workers cannot fork LeakSanitizer's tracing helper.
 export ASAN_OPTIONS=detect_leaks=0:halt_on_error=1 UBSAN_OPTIONS=halt_on_error=1
-exec /test waylandWorker
+/test waylandWorker
+for event in lock suspend logout; do
+  DESKFLOW_TEST_INTERRUPT="$event" /test lockWorker
+done
+touch /tmp/v2
+mkdir -p /tmp/config/Deskflow
+printf '[server]\nenableClipboard=true\n[core]\nclipboardShortcut=Ctrl+Alt+K\n' >/tmp/config/Deskflow/Deskflow.conf
+sed -i 's/"clipboard": false/"clipboard": true/' /etc/deskflow/clients-0.json
+exec /test waylandClipboard
 EOF

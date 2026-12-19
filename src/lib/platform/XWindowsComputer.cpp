@@ -1094,7 +1094,7 @@ void XWindowsComputer::handleSystemEvent(const Event &event)
 
   // update key state
   bool isRepeat = false;
-  if (m_isPrimary) {
+  if (m_isPrimary || ((xevent->type == KeyPress || xevent->type == KeyRelease) && xevent->xkey.window == m_root)) {
     if (xevent->type == KeyRelease) {
       // check if this is a key repeat by getting the next
       // KeyPress event that has the same key and time as
@@ -1415,26 +1415,22 @@ void XWindowsComputer::onKeyRelease(XKeyEvent &xkey, bool isRepeat)
 
 bool XWindowsComputer::onHotKey(const XKeyEvent &xkey, bool isRepeat)
 {
-  // find the hot key id
-  HotKeyToIDMap::const_iterator i = m_hotKeyToIDMap.find(HotKeyItem(xkey.keycode, xkey.state));
-  if (i == m_hotKeyToIDMap.end()) {
+  if (const auto held = m_pressedHotkeys.find(xkey.keycode); held != m_pressedHotkeys.end()) {
+    if (xkey.type == KeyRelease && !isRepeat) {
+      m_events->addEvent(Event(EventTypes::PrimaryComputerHotkeyUp, getEventTarget(), HotKeyInfo::alloc(held->second)));
+      m_pressedHotkeys.erase(held);
+    }
+    return true;
+  }
+  if (xkey.type != KeyPress)
     return false;
-  }
-
-  // find what kind of event
-  EventTypes type;
-  if (xkey.type == KeyPress) {
-    type = EventTypes::PrimaryComputerHotkeyDown;
-  } else if (xkey.type == KeyRelease) {
-    type = EventTypes::PrimaryComputerHotkeyUp;
-  } else {
+  const auto binding = m_hotKeyToIDMap.find(HotKeyItem(xkey.keycode, xkey.state));
+  if (binding == m_hotKeyToIDMap.end())
     return false;
-  }
-
-  // generate event (ignore key repeats)
-  if (!isRepeat) {
-    m_events->addEvent(Event(type, getEventTarget(), HotKeyInfo::alloc(i->second)));
-  }
+  m_pressedHotkeys.emplace(xkey.keycode, binding->second);
+  m_events->addEvent(
+      Event(EventTypes::PrimaryComputerHotkeyDown, getEventTarget(), HotKeyInfo::alloc(binding->second))
+  );
   return true;
 }
 

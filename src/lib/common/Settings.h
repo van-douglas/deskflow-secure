@@ -46,9 +46,11 @@ public:
     inline static const auto RecentRemoteHosts = QStringLiteral("client/recentRemoteHosts");
     inline static const auto XdpClipboardRetried = QStringLiteral("client/xdpClipboardRetried");
     inline static const auto XdpRestoreToken = QStringLiteral("client/xdpRestoreToken");
+    inline static const auto XdpRestorePermissions = QStringLiteral("client/xdpRestorePermissions");
   };
   struct Core
   {
+    inline static const auto ClipboardShortcut = QStringLiteral("core/clipboardShortcut");
     inline static const auto CoreMode = QStringLiteral("core/coreMode");
     inline static const auto Interface = QStringLiteral("core/interface");
     inline static const auto LastVersion = QStringLiteral("core/lastVersion");
@@ -118,6 +120,7 @@ public:
     inline static const auto Win32KeepForeground = QStringLiteral("server/win32KeepForeground");
     inline static const auto XdpClipboardRetried = QStringLiteral("server/xdpClipboardRetried");
     inline static const auto XdpRestoreToken = QStringLiteral("server/xdpRestoreToken");
+    inline static const auto XdpRestorePermissions = QStringLiteral("server/xdpRestorePermissions");
   };
 
   struct Computer
@@ -292,6 +295,7 @@ private:
     , Core::ComputerEnterCommand
     , Core::ComputerExitCommand
     , Core::ComputerName
+    , Core::ClipboardShortcut
     , Core::Display
     , Core::UseHooks
     , Core::Language
@@ -378,8 +382,10 @@ private:
   inline static const QStringList m_stateKeys = {
       Gui::WindowGeometry
     , Client::XdpClipboardRetried
+    , Client::XdpRestorePermissions
     , Client::XdpRestoreToken
     , Server::XdpClipboardRetried
+    , Server::XdpRestorePermissions
     , Server::XdpRestoreToken
    };
 

@@ -8,6 +8,9 @@
 
 #include "server/Server.h"
 #include "base/SensitiveData.h"
+#ifdef Q_OS_LINUX
+#include "deskflow/linux/Desktop.h"
+#endif
 #include <QScopeGuard>
 
 #include "base/IEventQueue.h"
@@ -211,6 +214,13 @@ Server::~Server()
 
 size_t Server::getMaximumClipboardSizeBytes() const
 {
+#ifdef Q_OS_LINUX
+  // Bound the network assembly buffer before the clipboard worker sees it.
+  if (deskflow::desktop::isolated())
+    return m_enableClipboard
+               ? std::min<size_t>(m_maximumClipboardSize, deskflow::desktop::clipboardLimit() / 1024) * 1024
+               : 0;
+#endif
   return m_enableClipboard ? m_maximumClipboardSize * 1024 : 0;
 }
 
@@ -476,9 +486,14 @@ void Server::switchComputer(BaseClientProxy *dst, int32_t x, int32_t y, bool for
       return;
     }
 
+#ifdef Q_OS_LINUX
+    const bool automatic = !deskflow::desktop::isolated();
+#else
+    constexpr bool automatic = true;
+#endif
     // update the primary client's clipboards if we're leaving the
     // primary computer.
-    if (m_active == m_primaryClient && m_enableClipboard && dst->getStream() &&
+    if (automatic && m_active == m_primaryClient && m_enableClipboard && dst->getStream() &&
         dst->getStream()->peerPermissions().clipboard) {
       for (ClipboardID id = 0; id < kClipboardEnd; ++id) {
         const ClipboardInfo &clipboard = m_clipboards[id];
@@ -509,7 +524,7 @@ void Server::switchComputer(BaseClientProxy *dst, int32_t x, int32_t y, bool for
     // enter new computer
     m_active->enter(x, y, m_seqNum, m_primaryClient->getToggleMask(), forScreensaver);
 
-    if (m_enableClipboard && m_maximumClipboardSize > 0) {
+    if (automatic && m_enableClipboard && m_maximumClipboardSize > 0) {
       // send the clipboard data to new active computer
       for (ClipboardID id = 0; id < kClipboardEnd; ++id) {
         if (!m_clipboards[id].fresh() || !m_clipboards[id].m_clipboard.safeToShare()) {
@@ -1207,6 +1222,34 @@ void Server::handleClipboardGrabbed(const Event &event, BaseClientProxy *grabber
   }
   const auto *info = static_cast<const IComputer::ClipboardInfo *>(event.getData());
 
+#ifdef Q_OS_LINUX
+  if (deskflow::desktop::isolated()) {
+    // Only a local, single-use snapshot can initiate a transfer. A peer's
+    // ownership notification never triggers a read or clears a selection.
+    if (grabber != m_primaryClient || info->m_id != kClipboardClipboard)
+      return;
+    Clipboard item;
+    if (!grabber->getClipboard(info->m_id, &item) || !item.safeToShare())
+      return;
+    BaseClientProxy *destination = nullptr;
+    for (const auto &[name, peer] : m_clients) {
+      if (peer == m_primaryClient || (m_active != m_primaryClient && peer != m_active) || !peer->getStream() ||
+          !peer->getStream()->peerPermissions().clipboard)
+        continue;
+      if (destination) {
+        LOG_WARN("Move to the intended computer before sending the clipboard");
+        return;
+      }
+      destination = peer;
+    }
+    if (destination) {
+      destination->setClipboardDirty(info->m_id, true);
+      destination->setClipboard(info->m_id, &item);
+    }
+    return;
+  }
+#endif
+
   // ignore grab if sequence number is old.  always allow primary
   // computer to grab.
   ClipboardInfo &clipboard = m_clipboards[info->m_id];
@@ -1258,6 +1301,19 @@ void Server::handleClipboardChanged(const Event &event, BaseClientProxy *client)
     return;
   }
   const auto *info = static_cast<const IComputer::ClipboardInfo *>(event.getData());
+#ifdef Q_OS_LINUX
+  if (deskflow::desktop::isolated()) {
+    // Incoming items terminate here. Never relay them to another client.
+    Clipboard item;
+    if (m_enableClipboard && client != m_primaryClient && info->m_id == kClipboardClipboard && client->getStream() &&
+        client->getStream()->peerPermissions().clipboard && client->getClipboard(info->m_id, &item) &&
+        item.safeToShare()) {
+      m_primaryClient->setClipboardDirty(info->m_id, true);
+      m_primaryClient->setClipboard(info->m_id, &item);
+    }
+    return;
+  }
+#endif
   onClipboardChanged(client, info->m_id, info->m_sequenceNumber);
 }
 

@@ -357,16 +357,18 @@ void EiKeyState::fakeKey(const Keystroke &keystroke)
   m_computer->fakeKey(keystroke.m_data.m_button.m_button, keystroke.m_data.m_button.m_press);
 }
 
-KeyID EiKeyState::mapKeyFromKeyval(uint32_t keyval) const
+KeyID EiKeyState::mapKeyFromKeyval(uint32_t keyval, bool baseSymbol) const
 {
+  if (!baseSymbol)
+    return XDGKeyUtil::mapKeySymToKeyID(static_cast<KeySym>(xkb_state_key_get_one_sym(m_xkbState, keyval)));
+
   // Get the base keysym from level 0, ignoring current modifiers.
   // We need this because with newer xkeyboard-config, function keys use CTRL+ALT type,
   // and xkb_state_key_get_one_sym() would return XF86_Switch_VT_* when Ctrl+Alt are
   // pressed, instead of F1. We want to send F1 + modifiers to the server, not the
   // VT switch action.
-  const auto shifted = xkb_keymap_num_levels_for_key(m_xkbKeymap, keyval, 0);
   const xkb_keysym_t *syms;
-  int nsyms = xkb_keymap_key_get_syms_by_level(m_xkbKeymap, keyval, 0, shifted, &syms);
+  int nsyms = xkb_keymap_key_get_syms_by_level(m_xkbKeymap, keyval, 0, 0, &syms);
 
   xkb_keysym_t xkbKeysym;
   if (nsyms > 0) {

@@ -90,19 +90,16 @@ add_library(${lib_name} STATIC ${PLATFORM_CODE}
 )
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-  if(BUILD_X11_SUPPORT)
-    pkg_check_modules(XFIXES REQUIRED IMPORTED_TARGET xfixes)
-    target_link_libraries(${lib_name} PRIVATE PkgConfig::XFIXES)
-  endif()
   target_sources(${lib_name} PRIVATE
     linux/Desktop.cpp
+    linux/SessionGuard.cpp
     linux/Sandbox.cpp
     linux/Protocol.cpp
     linux/RemoteComputer.cpp
     linux/InputWorker.cpp
     linux/ClipboardWorker.cpp
   )
-  target_link_libraries(${lib_name} PRIVATE peer-trust Qt6::Gui PkgConfig::SECCOMP)
+  target_link_libraries(${lib_name} PRIVATE peer-trust Qt6::Gui Qt6::DBus PkgConfig::SECCOMP)
 endif()
 
 target_link_libraries(${lib_name}

@@ -8,6 +8,9 @@
 
 #include "client/Client.h"
 #include "base/SensitiveData.h"
+#ifdef Q_OS_LINUX
+#include "deskflow/linux/Desktop.h"
+#endif
 #include <QScopeGuard>
 
 #include "arch/Arch.h"
@@ -196,6 +199,13 @@ NetworkAddress Client::getServerAddress() const
 
 size_t Client::getMaximumClipboardReceiveSizeBytes() const
 {
+#ifdef Q_OS_LINUX
+  // Bound the network assembly buffer before the clipboard worker sees it.
+  if (deskflow::desktop::isolated())
+    return m_enableClipboard
+               ? std::min<size_t>(m_maximumClipboardSize, deskflow::desktop::clipboardLimit() / 1024) * 1024
+               : 0;
+#endif
   return m_enableClipboard ? m_maximumClipboardSize * 1024 : 0;
 }
 
@@ -353,6 +363,10 @@ void Client::setOptions(const OptionsList &options)
     auto &value = allowed[i + 1];
     if (id == kOptionClipboardSharing) {
       m_enableClipboard = value && m_stream && m_stream->peerPermissions().clipboard;
+#ifdef Q_OS_LINUX
+      if (deskflow::desktop::isolated())
+        m_enableClipboard = m_enableClipboard && deskflow::desktop::clipboardLimit() > 0;
+#endif
       value = m_enableClipboard;
     } else if (id == kOptionClipboardSharingSize) {
       m_maximumClipboardSize = value;
@@ -666,6 +680,16 @@ void Client::handleClipboardGrabbed(const Event &event)
   const auto *info = static_cast<const IComputer::ClipboardInfo *>(event.getData());
 
   // grab ownership
+#ifdef Q_OS_LINUX
+  if (deskflow::desktop::isolated()) {
+    if (info->m_id != kClipboardClipboard)
+      return;
+    Clipboard item;
+    if (m_computer->getClipboard(info->m_id, &item) && item.safeToShare())
+      m_server->onClipboardChanged(info->m_id, &item);
+    return;
+  }
+#endif
   m_server->onGrabClipboard(info->m_id);
 
   // we now own the clipboard and it has not been sent to the server

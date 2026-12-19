@@ -33,6 +33,8 @@ class PortalInputCapture
 public:
   PortalInputCapture(EiComputer *computer, IEventQueue *events);
   ~PortalInputCapture();
+  bool sendClipboard() const;
+  void claimClipboard() const;
 
   // Get the clipboard for the specified ID
   EiClipboard *getClipboard(ClipboardID id) const;

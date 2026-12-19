@@ -46,7 +46,17 @@ class EiComputer : public PlatformComputer
   friend class EiHotKeyModifierMatchingTests;
 
 public:
-  EiComputer(bool isPrimary, IEventQueue *events, bool usePortal);
+  EiComputer(bool isPrimary, IEventQueue *events, bool usePortal, bool deferPortal = false);
+  void startPortal(bool keyboard, bool clipboard);
+  bool sendPortalClipboard() const;
+  bool keyboardAllowed() const
+  {
+    return m_keyboardAllowed;
+  }
+  bool clipboardAllowed() const
+  {
+    return m_clipboardAllowed;
+  }
   ~EiComputer() override;
 
   // IComputer overrides
@@ -130,7 +140,7 @@ private:
   void onPointerScrollDiscreteEvent(ei_event *event);
   void onMotionEvent(ei_event *event);
   void onAbsMotionEvent(const ei_event *) const;
-  bool onHotkey(KeyID key, bool isPressed, KeyModifierMask mask);
+  bool onHotkey(KeyButton button, bool isPressed, KeyModifierMask mask);
   void eiLogEvent(ei_log_priority priority, const char *message) const;
 
   void handleConnectedToEisEvent(const Event &event);
@@ -204,6 +214,9 @@ private:
   PortalGlobalShortcuts *m_portalGlobalShortcuts = nullptr;
 
   bool m_activated = false;
+  bool m_keyboardAllowed = true;
+  bool m_clipboardAllowed = true;
+  bool m_managed = false;
 
   struct HotKeyItem
   {
@@ -246,6 +259,7 @@ private:
   using HotKeyMap = std::map<KeyID, HotKeySet>;
 
   HotKeyMap m_hotkeys;
+  std::map<KeyButton, uint32_t> m_pressedHotkeys;
   [[no_unique_address]] XDGPowerManager m_powerManager;
 };
 

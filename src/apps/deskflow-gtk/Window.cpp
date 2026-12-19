@@ -224,8 +224,15 @@ void Window::buildMenu(AdwHeaderBar *header)
         "its exact Deskflow name. Place it next to this one.\n\n"
         "Start sharing. On the other computer, choose Client, enter the server address and connect. Compare "
         "fingerprints and enter the verification code shown on the other computer.\n\n"
-        "Move the pointer across the shared edge to switch computers. Both computers must allow clipboard access for "
-        "copying and pasting."
+        "Move the pointer across the shared edge to switch computers. "
+#ifdef Q_OS_LINUX
+        "Use Stop or Ctrl+Alt+Shift+Esc to end sharing.\n\n"
+        "To share one item, enable Clipboard in Preferences and allow it in Identity and Pairings on both computers. "
+        "Copy normally. On Wayland, move the pointer to the client. Press the send shortcut on the source computer, "
+        "then paste on the destination. Choose the shortcut in Preferences."
+#else
+        "Both computers must allow clipboard access for copying and pasting."
+#endif
     );
   });
   add("about", "About Deskflow", nullptr, [this] {

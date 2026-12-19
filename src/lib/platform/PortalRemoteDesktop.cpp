@@ -9,6 +9,8 @@
 #include "platform/PortalRemoteDesktop.h"
 
 #include "base/Log.h"
+#include "base/SensitiveData.h"
+#include <cstring>
 #include "base/TMethodJob.h"
 #include "common/Settings.h"
 
@@ -17,6 +19,16 @@
 #endif
 
 namespace deskflow {
+
+namespace {
+void clearRestoreToken(char *&token)
+{
+  if (token) {
+    wipeBytes(token, std::strlen(token));
+    g_clear_pointer(&token, g_free);
+  }
+}
+} // namespace
 
 PortalRemoteDesktop::PortalRemoteDesktop(EiComputer *computer, IEventQueue *events)
     : m_computer{computer},
@@ -56,7 +68,7 @@ PortalRemoteDesktop::~PortalRemoteDesktop()
     g_object_unref(m_session);
   g_object_unref(m_portal);
 
-  free(m_sessionRestoreToken);
+  clearRestoreToken(m_sessionRestoreToken);
 }
 
 gboolean PortalRemoteDesktop::timeoutHandler() const
@@ -76,6 +88,11 @@ void PortalRemoteDesktop::reconnect(unsigned int timeout)
 
 void PortalRemoteDesktop::handleSessionClosed(XdpSession *session)
 {
+#ifdef Q_OS_LINUX
+  LOG_WARN("Remote desktop session closed. Stopping sharing.");
+  m_events->addEvent(Event(EventTypes::Quit));
+  return;
+#endif
   LOG_ERR("portal remote desktop session was closed, reconnecting");
   g_signal_handler_disconnect(session, m_sessionSignalId);
   m_sessionSignalId = 0;
@@ -99,39 +116,15 @@ void PortalRemoteDesktop::handleSessionStarted(GObject *object, GAsyncResult *re
   }
 
 #ifdef HAVE_LIBPORTAL_CLIPBOARD
-  if (!xdp_session_is_clipboard_enabled(session)) {
-    if (Settings::value(Settings::Client::XdpClipboardRetried).toBool()) {
-      // some backends never report clipboard enabled even when granted; don't loop forever
-      LOG_DEBUG("clipboard still not enabled on remote desktop session after one retry, continuing without it");
-    } else {
-      LOG_WARN("clipboard not enabled on remote desktop session, discarding restore token to force a fresh session");
-      Settings::setValue(Settings::Client::XdpRestoreToken, QString());
-      Settings::setValue(Settings::Client::XdpClipboardRetried, true);
-      free(m_sessionRestoreToken);
-      m_sessionRestoreToken = nullptr;
-      if (m_selectionTransferSignalId) {
-        g_signal_handler_disconnect(session, m_selectionTransferSignalId);
-        m_selectionTransferSignalId = 0;
-      }
-      if (m_selectionOwnerChangedSignalId) {
-        g_signal_handler_disconnect(session, m_selectionOwnerChangedSignalId);
-        m_selectionOwnerChangedSignalId = 0;
-      }
-      if (m_sessionSignalId) {
-        g_signal_handler_disconnect(session, m_sessionSignalId);
-        m_sessionSignalId = 0;
-      }
-      g_clear_object(&m_session);
-      reconnect(0);
-      return;
-    }
-  }
+  if (m_computer->clipboardAllowed() && !xdp_session_is_clipboard_enabled(session))
+    LOG_WARN("Clipboard permission unavailable. Continuing with input only.");
 #endif
 
-  free(m_sessionRestoreToken);
+  clearRestoreToken(m_sessionRestoreToken);
   m_sessionRestoreToken = xdp_session_get_restore_token(session);
   if (m_sessionRestoreToken) {
     Settings::setValue(Settings::Client::XdpRestoreToken, QString(m_sessionRestoreToken));
+    clearRestoreToken(m_sessionRestoreToken);
   }
 
   // ConnectToEIS requires version 2 of the xdg-desktop-portal (and the same
@@ -177,11 +170,15 @@ void PortalRemoteDesktop::handleInitSession(GObject *object, GAsyncResult *res)
   m_sessionSignalId = g_signal_connect(G_OBJECT(session), "closed", G_CALLBACK(handleSessionClosedCallback), this);
 
 #ifdef HAVE_LIBPORTAL_CLIPBOARD
-  xdp_session_request_clipboard(session);
-  m_selectionTransferSignalId =
-      g_signal_connect(G_OBJECT(session), "selection-transfer", G_CALLBACK(selectionTransferCallback), this);
-  m_selectionOwnerChangedSignalId =
-      g_signal_connect(G_OBJECT(session), "selection-owner-changed", G_CALLBACK(selectionOwnerChangedCallback), this);
+  if (m_computer->clipboardAllowed()) {
+    xdp_session_request_clipboard(session);
+    m_selectionTransferSignalId =
+        g_signal_connect(G_OBJECT(session), "selection-transfer", G_CALLBACK(selectionTransferCallback), this);
+#ifndef Q_OS_LINUX
+    m_selectionOwnerChangedSignalId =
+        g_signal_connect(G_OBJECT(session), "selection-owner-changed", G_CALLBACK(selectionOwnerChangedCallback), this);
+#endif
+  }
 #endif
 
   LOG_DEBUG("portal remote desktop session starting");
@@ -199,14 +196,16 @@ void PortalRemoteDesktop::handleInitSession(GObject *object, GAsyncResult *res)
 gboolean PortalRemoteDesktop::initSession()
 {
   if (auto sessionToken = Settings::value(Settings::Client::XdpRestoreToken).toByteArray(); !sessionToken.isEmpty()) {
-    free(m_sessionRestoreToken);
-    m_sessionRestoreToken = strdup(sessionToken.data());
+    clearRestoreToken(m_sessionRestoreToken);
+    m_sessionRestoreToken = g_strdup(sessionToken.data());
   }
 
-  LOG_DEBUG("setting up remote desktop session with restore token %s", m_sessionRestoreToken);
+  LOG_DEBUG("setting up remote desktop session");
   xdp_portal_create_remote_desktop_session_full(
-      m_portal, static_cast<XdpDeviceType>(XDP_DEVICE_POINTER | XDP_DEVICE_KEYBOARD), XDP_OUTPUT_NONE,
-      XDP_REMOTE_DESKTOP_FLAG_NONE, XDP_CURSOR_MODE_HIDDEN, XDP_PERSIST_MODE_PERSISTENT, m_sessionRestoreToken,
+      m_portal,
+      static_cast<XdpDeviceType>(XDP_DEVICE_POINTER | (m_computer->keyboardAllowed() ? XDP_DEVICE_KEYBOARD : 0)),
+      XDP_OUTPUT_NONE, XDP_REMOTE_DESKTOP_FLAG_NONE, XDP_CURSOR_MODE_HIDDEN, XDP_PERSIST_MODE_PERSISTENT,
+      m_sessionRestoreToken,
       nullptr, // cancellable
       [](GObject *obj, GAsyncResult *res, gpointer data) {
         static_cast<PortalRemoteDesktop *>(data)->handleInitSession(obj, res);
@@ -225,6 +224,19 @@ void PortalRemoteDesktop::glibThread(const void *)
     Thread::testCancel();
     g_main_context_iteration(context, true);
   }
+}
+
+bool PortalRemoteDesktop::sendClipboard() const
+{
+#ifdef HAVE_LIBPORTAL_CLIPBOARD
+  if (m_computer->clipboardAllowed() && m_session && xdp_session_is_clipboard_enabled(m_session) &&
+      !xdp_session_is_selection_owned_by_session(m_session))
+    return PortalClipboard::readSelectionIntoCache(
+        m_computer->getClipboardCache(), m_session, xdp_session_get_selection_mime_types(m_session),
+        m_computer->maximumClipboardSize() * 1024LL
+    );
+#endif
+  return false;
 }
 
 void PortalRemoteDesktop::claimClipboard() const

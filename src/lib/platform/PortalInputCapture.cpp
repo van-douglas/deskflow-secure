@@ -263,6 +263,32 @@ void PortalInputCapture::handleSessionClosed(XdpSession *session)
   m_signals.at(Signal::SessionClosed) = 0;
 }
 
+bool PortalInputCapture::sendClipboard() const
+{
+#ifdef HAVE_LIBPORTAL_CLIPBOARD
+  if (m_computer->clipboardAllowed() && m_isActive && m_session) {
+    auto *session = xdp_input_capture_session_get_session(m_session);
+    if (xdp_session_is_clipboard_enabled(session) && !xdp_session_is_selection_owned_by_session(session))
+      return PortalClipboard::readSelectionIntoCache(
+          m_clipboard, session, xdp_session_get_selection_mime_types(session),
+          m_computer->maximumClipboardSize() * 1024LL
+      );
+  }
+#endif
+  return false;
+}
+
+void PortalInputCapture::claimClipboard() const
+{
+#ifdef HAVE_LIBPORTAL_CLIPBOARD
+  if (m_computer->clipboardAllowed() && m_isActive && m_session) {
+    auto *session = xdp_input_capture_session_get_session(m_session);
+    if (xdp_session_is_clipboard_enabled(session))
+      claimClipboardOwnership(session);
+  }
+#endif
+}
+
 void PortalInputCapture::claimClipboardOwnership([[maybe_unused]] XdpSession *session) const
 {
 #ifdef HAVE_LIBPORTAL_CLIPBOARD
@@ -292,10 +318,10 @@ void PortalInputCapture::readClipboardSelection(XdpSession *session) const
 void PortalInputCapture::handleSelectionTransfer(XdpSession *session, const char *mimeType, uint32_t serial) const
 {
 #ifdef HAVE_LIBPORTAL_CLIPBOARD
-  if (m_isActive) {
-    LOG_DEBUG("skipping clipboard selection transfer, clipboard is active");
+#ifndef Q_OS_LINUX
+  if (m_isActive)
     return;
-  }
+#endif
   PortalClipboard::serveSelectionTransfer(m_clipboard, session, mimeType, serial);
 #else
   (void)session;
@@ -310,22 +336,8 @@ void PortalInputCapture::setupSession(XdpInputCaptureSession *session)
   XdpSession *parentSession = xdp_input_capture_session_get_session(session);
 
 #ifdef HAVE_LIBPORTAL_CLIPBOARD
-  if (!xdp_session_is_clipboard_enabled(parentSession) && m_portalVersion > 1) {
-    if (Settings::value(Settings::Server::XdpClipboardRetried).toBool()) {
-      // some backends never report clipboard enabled even when granted; don't loop forever
-      LOG_DEBUG("clipboard still not enabled on session after one retry, continuing without it");
-    } else {
-      LOG_WARN("clipboard not enabled on session, discarding restore token to force a fresh session");
-#ifdef HAVE_LIBPORTAL_INPUTCAPTURE_RESTORE
-      Settings::setValue(Settings::Server::XdpRestoreToken, QString());
-#endif
-      Settings::setValue(Settings::Server::XdpClipboardRetried, true);
-      g_object_unref(m_session);
-      m_session = nullptr;
-      g_idle_add([](gpointer data) { return static_cast<PortalInputCapture *>(data)->initSession(); }, this);
-      return;
-    }
-  }
+  if (m_computer->clipboardAllowed() && !xdp_session_is_clipboard_enabled(parentSession))
+    LOG_WARN("Clipboard permission unavailable. Continuing with input only.");
 #endif
 
   auto fd = xdp_input_capture_session_connect_to_eis(session, &error);
@@ -350,8 +362,9 @@ void PortalInputCapture::setupSession(XdpInputCaptureSession *session)
   handleZonesChanged(session, nullptr);
 
 #ifdef HAVE_LIBPORTAL_CLIPBOARD
-  m_signals.at(SelectionTransfer) =
-      g_signal_connect(G_OBJECT(parentSession), "selection-transfer", G_CALLBACK(selectionTransfer), this);
+  if (m_computer->clipboardAllowed() && xdp_session_is_clipboard_enabled(parentSession))
+    m_signals.at(SelectionTransfer) =
+        g_signal_connect(G_OBJECT(parentSession), "selection-transfer", G_CALLBACK(selectionTransfer), this);
 #endif
 }
 
@@ -600,6 +613,9 @@ void PortalInputCapture::addBarrier(
 gboolean PortalInputCapture::initSession()
 {
   LOG_DEBUG("setting up input capture session");
+  const auto capabilities = static_cast<XdpInputCapability>(
+      XDP_INPUT_CAPABILITY_POINTER | (m_computer->keyboardAllowed() ? XDP_INPUT_CAPABILITY_KEYBOARD : 0)
+  );
   XdpInputCaptureSession *session;
 #ifdef HAVE_LIBPORTAL_INPUTCAPTURE_RESTORE
   g_autoptr(GError) error = nullptr;
@@ -619,7 +635,7 @@ gboolean PortalInputCapture::initSession()
     xdp_portal_create_input_capture_session(
         m_portal,
         nullptr, // parent
-        static_cast<XdpInputCapability>(XDP_INPUT_CAPABILITY_KEYBOARD | XDP_INPUT_CAPABILITY_POINTER),
+        capabilities,
         nullptr, // cancellable
         [](GObject *obj, GAsyncResult *res, gpointer data) {
           static_cast<PortalInputCapture *>(data)->handleInitSession(obj, res);
@@ -640,7 +656,8 @@ gboolean PortalInputCapture::initSession()
       return FALSE;
     }
     m_session = session;
-    xdp_session_request_clipboard(xdp_input_capture_session_get_session(session));
+    if (m_computer->clipboardAllowed())
+      xdp_session_request_clipboard(xdp_input_capture_session_get_session(session));
     xdp_input_capture_session_set_session_persistence(session, XDP_INPUT_CAPTURE_SESSION_PERSISTENCE_PERSISTENT);
     if (auto sessionToken = Settings::value(Settings::Server::XdpRestoreToken).toByteArray(); !sessionToken.isEmpty()) {
       xdp_input_capture_session_set_restore_token(session, sessionToken.constData());
@@ -648,7 +665,7 @@ gboolean PortalInputCapture::initSession()
     xdp_input_capture_session_start(
         m_session,
         nullptr, // parent
-        static_cast<XdpInputCapability>(XDP_INPUT_CAPABILITY_KEYBOARD | XDP_INPUT_CAPABILITY_POINTER),
+        capabilities,
         nullptr, // cancellable
         [](GObject *obj, GAsyncResult *res, gpointer data) {
           static_cast<PortalInputCapture *>(data)->handleStart(obj, res);
@@ -661,7 +678,7 @@ gboolean PortalInputCapture::initSession()
   xdp_portal_create_input_capture_session(
       m_portal,
       nullptr, // parent
-      static_cast<XdpInputCapability>(XDP_INPUT_CAPABILITY_KEYBOARD | XDP_INPUT_CAPABILITY_POINTER),
+      capabilities,
       nullptr, // cancellable
       [](GObject *obj, GAsyncResult *res, gpointer data) {
         static_cast<PortalInputCapture *>(data)->handleInitSession(obj, res);
@@ -777,7 +794,7 @@ void PortalInputCapture::handleActivated(
     LOG_WARN("activation has no options");
   }
 
-#ifdef HAVE_LIBPORTAL_CLIPBOARD
+#if defined(HAVE_LIBPORTAL_CLIPBOARD) && !defined(Q_OS_LINUX)
   if (m_session) {
     LOG_DEBUG("reading clipboard selection on activation");
 #ifndef Q_OS_LINUX
@@ -788,7 +805,6 @@ void PortalInputCapture::handleActivated(
     const char **mimeTypes = xdp_session_get_selection_mime_types(session);
 
     if (mimeTypes && mimeTypes[0]) {
-      LOG_DEBUG("clipboard current selection mime types: %s", PortalClipboard::formatMimeTypes(mimeTypes).constData());
       if (!xdp_session_is_selection_owned_by_session(session))
         readClipboardSelection(session);
     } else {

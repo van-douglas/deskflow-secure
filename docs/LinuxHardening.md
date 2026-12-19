@@ -92,13 +92,13 @@ Install the matching GUI, core and system services together. Quit any older inst
 
 The GUI passes the core a private socket at launch. Linux has no named core control socket to find or reconnect to. A standalone core has no GUI controller. The GUI checks the child process and the core checks its launcher. This binds a running session to its launcher. It does not certify the launcher's executable or environment.
 
-Each worker has separate request and event channels. A third channel connects the two workers for Wayland selection transfers. The channels use [Unix sequenced packets and per-message credentials](https://man7.org/linux/man-pages/man7/unix.7.html), a process descriptor for the expected peer, increasing sequence numbers and a 16 KiB payload limit. The receiver rejects unexpected senders, duplicate or skipped sequence numbers, malformed lengths and unsolicited descriptors. An unknown operation, lost worker or failed sandbox stops sharing. Restart Deskflow after fixing the reported error.
+Each worker has separate request and event channels. A third channel carries local clipboard requests between the two workers. The channels use [Unix sequenced packets and per-message credentials](https://man7.org/linux/man-pages/man7/unix.7.html), a process descriptor for the expected peer, increasing sequence numbers and a 16 KiB payload limit. The receiver rejects unexpected senders, duplicate or skipped sequence numbers, malformed lengths and unsolicited descriptors. An unknown operation, lost worker or failed sandbox stops sharing. Restart Deskflow after fixing the reported error.
 
 ### Input and clipboard grants
 
 The core reports the fingerprints of authenticated, connected peers. Both workers independently read the system grants and check that the file is still current before using a permission. With multiple clients, the workers enable the capabilities needed by the group. The server enforces the permissions of each individual destination. Workers rely on the core to report which peers are live. A compromised core could claim an existing grant or misuse a capability within that grant.
 
-The clipboard worker and core exchange sealed memory files, capped at the configured limit and an absolute 64 MiB. Incomplete pipe reads, excessive sizes and recognized private-key text are rejected. A change to the active grant set clears cached transfers. On X11, XFixes reports new copies made after authorization. Copy again after pairing if the item predates the connection.
+The clipboard worker and core exchange sealed memory files, capped at the configured limit and an absolute 64 MiB. Incomplete pipe reads, excessive sizes and recognized private-key text are rejected. A change to the active grant set clears cached transfers. The clipboard worker releases only a snapshot requested by the local input worker. See [Phase 4](#phase-4--minimize-sensitive-data) for the controls.
 
 On Wayland the [clipboard portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Clipboard.html) associates selection requests with the desktop session. The input worker opens the pipe and passes it to the clipboard worker for reading, conversion or writing. The input worker still holds session authority and briefly has the descriptor. Compromising that worker could expose the selection. X11 clients that share one display can also have broader desktop access than the application intends.
 
@@ -108,11 +108,39 @@ The workers start before the core obtains its signing channel. The core discards
 
 File restrictions apply after initialization. Already open descriptors retain their authority. Where the kernel and headers support Landlock thread synchronization, the rules also cover pre-existing threads. On older systems, existing library threads may retain broader file access. The GUI, login session, compositor, system services and installed software remain trusted. These controls limit the effects of a compromise. They cannot protect a fully compromised desktop. Use Wayland where possible and leave keyboard and clipboard permissions off unless needed.
 
+## Phase 4 — Minimize sensitive data
+
+Install the same package on both computers. Existing pairings and network rules still apply. The first Wayland connection after upgrading or changing permissions can prompt for desktop access again.
+
+### Send one clipboard item
+
+1. In GTK, open **Identity and Pairings** on each computer. Allow clipboard access only for the intended peer. Each new permission requires administrator approval.
+2. On **both** computers, open **Preferences → Clipboard**, enable **Send and receive individual items**, and choose **Send current clipboard**. Save before connecting. The default shortcut is **Ctrl+Alt+C**. You can choose Ctrl+Alt or Ctrl+Super with a letter. Each computer uses its own shortcut. Avoid a combination already used by the desktop or another Deskflow shortcut.
+3. Copy normally, for example with **Ctrl+C**. For a Wayland server, move the pointer onto the client first and leave it there while transferring in either direction. Press the send shortcut **on the keyboard of the computer that holds the copy**. To send from a laptop back to a desktop, use the laptop keyboard. Paste normally on the destination.
+4. Repeat the shortcut for another transfer. A failed press creates no request for the next copy. If the shortcut is unavailable, check the desktop's global shortcut permissions and Deskflow log. Desktop shortcut assignments may override the requested keys.
+
+Clipboard sharing defaults to off. An existing enabled preference now means manual transfers. Normal copies, selecting text, connecting and switching screens never initiate a transfer. An X11 server with the pointer at home can send to a sole eligible client. With several eligible clients, move to the intended destination. A client sends only to its server. The server never forwards a client's clipboard to another client.
+
+[Wayland clipboard access](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Clipboard.html) requires compatible portals on both desktops. InputCapture requires version 2 for clipboard support and allows access only during capture. If the portal declines or lacks clipboard access, input can still work. Deskflow does not fall back to polling or force another clipboard permission prompt.
+
+### Stop sharing
+
+Use **Stop** in the main window or **Ctrl+Alt+Shift+Esc** on either computer. Global shortcuts depend on the desktop, its permissions and key conflicts. Verify the shortcut before relying on it. The main window remains available if a binding fails.
+
+Linux requires a live session bus and an active, unlocked [logind session](https://www.freedesktop.org/software/systemd/man/latest/org.freedesktop.login1.html). The input worker watches for lock, loss of session activity, logout, suspend, shutdown, loss of the bus or logind, and GNOME and freedesktop screensaver activation. A stop closes the private channels, releases held input and ends the sharing session. Unlocking or resuming does not restart it. Use **Start Sharing** and **Connect** again. The last authenticated peer disconnecting also ends sharing, including after loss of connectivity. A change to the set of required permissions can require restarting sharing. The initial connection can still retry before a peer is authenticated.
+
+### What the controls cover
+
+The input worker waits for verified peers before starting Wayland input sessions. It requests keyboard access only for a keyboard grant. Clipboard access requires an enabled local preference, a negotiated size limit and a clipboard grant. The portal can also ask to register the emergency shortcut independently of keyboard sharing. The input worker discards restore tokens from sessions with different permissions and omits tokens from logs.
+
+Only the input worker can initiate a read over the private worker channel. The clipboard worker exposes one sealed snapshot to the core, consumed on the first fetch and discarded after three seconds if unused. The receiving cache is separate. Deskflow stops serving received items after 60 seconds and clears buffers on revocation or disconnect. The network core can see a transferred item in plaintext. The destination, applications and clipboard history tools may retain copies indefinitely.
+
+These controls reduce accidental transfers. They cannot authenticate human intent on a compromised desktop. A peer allowed to send keyboard or pointer input can operate other applications. A trusted peer with clipboard access can replace the destination clipboard. Software on a shared X11 display can synthesize events or directly access selections. The desktop must report lock and session changes promptly. Private-key detection and recognized password-manager hints cannot identify every sensitive item. Leave clipboard permission off for peers that do not need it.
+
 ## Planned phases
 
 | Phase | Work | Verification goal |
 | --- | --- | --- |
-| 4 — Minimize sensitive data | Request clipboard access only when enabled, offer one-time transfers, stop sharing on lock, clear buffers and provide an emergency disconnect. | A mouse-only session never requests clipboard access, and lock or disconnect stops further sharing. |
 | 5 — Enforce application isolation | Constrain files, D-Bus services and process execution. Evaluate AppArmor or SELinux profiles and maintain negative tests. | Attempts to open unrelated data, call unrelated services or execute arbitrary programs fail in automated tests. |
 
 See [build and test instructions](dev/build.md) for the isolated policy and TLS tests.

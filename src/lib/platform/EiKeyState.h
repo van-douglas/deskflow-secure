@@ -35,7 +35,7 @@ public:
   KeyModifierMask pollActiveModifiers() const override;
   std::int32_t pollActiveGroup() const override;
   void pollPressedKeys(KeyButtonSet &pressedKeys) const override;
-  KeyID mapKeyFromKeyval(std::uint32_t keyval) const;
+  KeyID mapKeyFromKeyval(std::uint32_t keyval, bool baseSymbol = false) const;
   void updateXkbState(std::uint32_t keyval, bool isPressed);
   void updateCaptureModifiers(
       xkb_mod_mask_t depressed, xkb_mod_mask_t latched, xkb_mod_mask_t locked, xkb_layout_index_t group

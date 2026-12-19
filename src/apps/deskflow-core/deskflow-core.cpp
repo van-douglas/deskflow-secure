@@ -236,9 +236,19 @@ int main(int argc, char **argv)
   // policy is revoked, the network changes or the helper disappears.
   QTimer policyTimer;
   bool revoked = false;
+  QTimer workerTimer;
+  QObject::connect(&workerTimer, &QTimer::timeout, &app, [&] {
+    if (!desktop::healthy()) {
+      workerTimer.stop();
+      policyTimer.stop();
+      revoked = true;
+      QTextStream(stderr) << "Desktop access ended. Sharing stopped.\n";
+      coreApp->quit();
+    }
+  });
+  workerTimer.start(50);
   QObject::connect(&policyTimer, &QTimer::timeout, &app, [&] {
-    const auto error = !desktop::healthy() ? QStringLiteral("A desktop worker stopped. Sharing disabled.")
-                       : deskflow::identity::available()
+    const auto error = deskflow::identity::available()
                            ? deskflow::lan::checkAccess(parser.serverMode(), hosts)
                            : QStringLiteral("Identity service disconnected or the certificate was replaced.");
     if (!error.isEmpty()) {
@@ -259,7 +269,7 @@ int main(int argc, char **argv)
   }
   delete coreApp;
 #ifdef Q_OS_LINUX
-  if (revoked)
+  if (revoked || !desktop::healthy())
     return s_exitFailed; // Do not automatically restart a revoked session.
 #endif
 

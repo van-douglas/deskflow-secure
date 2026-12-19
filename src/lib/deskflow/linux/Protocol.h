@@ -65,6 +65,7 @@ enum class Op : uint32_t
   Import,
   Export,
   Formats,
+  Capture,
   ClearSelection,
   Commit
 };

@@ -22,6 +22,7 @@ class PortalRemoteDesktop
 public:
   PortalRemoteDesktop(EiComputer *computer, IEventQueue *events);
   ~PortalRemoteDesktop();
+  bool sendClipboard() const;
 
   void claimClipboard() const;
 

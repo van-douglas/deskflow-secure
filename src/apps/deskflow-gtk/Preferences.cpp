@@ -6,6 +6,7 @@
 #include "common/LogLevel.h"
 #ifdef Q_OS_LINUX
 #include "NetworkSetup.h"
+#include "common/ClipboardShortcut.h"
 #include "common/LinuxNetwork.h"
 #endif
 #include "gui/TlsUtility.h"
@@ -79,6 +80,26 @@ void Window::preferences()
 #else
   spin(network, "Port", Core::Port, 1, 65535);
 #endif
+#ifdef Q_OS_LINUX
+  auto *sharing = group(
+      form.body, "Clipboard",
+      "Enable on both computers and grant clipboard permission when pairing. Copy normally, then use the shortcut on "
+      "the source computer. Received items expire in Deskflow after one minute."
+  );
+  auto *clipboard = flag(sharing, "Send and receive individual items", Server::EnableClipboard);
+  const auto shortcuts = clipboardShortcuts();
+  const int currentShortcut = shortcuts.indexOf(Settings::value(Core::ClipboardShortcut).toString());
+  auto *shortcut = choice(sharing, "Send current clipboard", shortcuts, currentShortcut < 0 ? 2 : currentShortcut);
+  depend(clipboard, shortcut);
+  writes.append([=] { Settings::setValue(Core::ClipboardShortcut, shortcuts.value(selected(shortcut))); });
+  depend(clipboard, spin(sharing, "Size limit (MiB)", Server::ClipboardSize, 1, 64));
+  setSubtitle(
+      clipboard, server() ? "On Wayland, move the pointer to the destination before pressing the shortcut."
+                          : "Use this computer’s keyboard to send back to the server."
+  );
+  row(general, "process-stop-symbolic", "Emergency stop",
+      "Ctrl+Alt+Shift+Esc stops sharing. You can also use Stop in the main window.");
+#endif
   if (server()) {
 #ifndef Q_OS_LINUX
     auto interfaces = gui::NetworkMonitor::validAddresses();
@@ -98,9 +119,11 @@ void Window::preferences()
     });
     auto *heartbeat = flag(network, "Send heartbeats", Server::EnableHeartbeat);
     depend(heartbeat, spin(network, "Heartbeat interval (ms)", Server::Heartbeat, 1000, 30000, 1000));
+#ifndef Q_OS_LINUX
     auto *sharing = group(form.body, "Clipboard", "Each paired computer also needs clipboard permission.");
     auto *clipboard = flag(sharing, "Share clipboard", Server::EnableClipboard);
     depend(clipboard, spin(sharing, "Size limit (MiB)", Server::ClipboardSize, 1, 10000));
+#endif
     auto *switching = group(form.body, "Switching computers");
     auto *delay = flag(switching, "Wait at the screen edge", Server::EnableSwitchDelay);
     depend(delay, spin(switching, "Delay (ms)", Server::SwitchDelay, 10, 10000, 10));
@@ -158,6 +181,7 @@ void Window::preferences()
     for (const auto &write : writes)
       write();
     if (clipboard != Settings::value(Server::EnableClipboard).toBool()) {
+      Settings::setValue(Client::XdpRestoreToken, QString());
       Settings::setValue(Server::XdpRestoreToken, QString());
       Settings::setValue(Server::XdpClipboardRetried, false);
     }

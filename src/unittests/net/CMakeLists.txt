@@ -45,7 +45,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   create_test(
     NAME PrivateChannelTests
     DEPENDS app
-    LIBS net base arch io mt
+    LIBS net base arch io mt platform
     SOURCE PrivateChannelTests.cpp
     WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/src/lib/net"
   )

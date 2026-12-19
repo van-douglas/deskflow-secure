@@ -48,7 +48,7 @@ cmake -S . -B build/gtk -G Ninja -DBUILD_GTK_GUI=ON -DCMAKE_BUILD_TYPE=Release -
 cmake --build build/gtk
 ```
 
-Both Linux interfaces use `pkg-config` to locate the network isolation and setup dependencies. Linux builds with X11 support also need the XFixes development files (`libxfixes` on Arch, `libxfixes-dev` on Debian or `libXfixes-devel` on Fedora).
+Both Linux interfaces use `pkg-config` to locate the network isolation and setup dependencies. Sharing requires an active logind session and both system and session D-Bus connections. See [manual clipboard sharing](../LinuxHardening.md#send-one-clipboard-item) for Wayland portal requirements.
 
 | Distribution | Required packages |
 | --- | --- |
@@ -77,13 +77,13 @@ On Linux, `LinuxNetworkTests` exercises the kernel restrictions and broker on IP
 sh src/unittests/net/isolated-lan.sh build/gtk/src/unittests/net/SecureSocketTests
 ```
 
-On Linux, `PrivateChannelTests` covers process identity, replay, descriptor handling, transfer seals and role-specific restrictions. Run the clipboard worker case separately with Bubblewrap and a build with libportal clipboard support. The test uses a temporary system grant and anonymous pipes. It needs no running compositor, real clipboard or administrator access.
+On Linux, `PrivateChannelTests` covers process identity, replay, descriptor handling, transfer seals and role-specific restrictions. Run the clipboard worker case separately with Bubblewrap and a build with libportal clipboard support. The test uses a temporary system grant and anonymous pipes. It checks single-use snapshot retrieval, separation of received clipboard data, size limits, private-key filtering and revocation. It needs no running compositor, real clipboard or administrator access.
 
 ```sh
 sh src/unittests/net/isolated-desktop.sh build/gtk/src/unittests/net/PrivateChannelTests
 ```
 
-With Wayland support enabled, test the input worker against a private D-Bus portal. The fixture requires Bubblewrap, D-Bus tools, Python 3 with dbus-python and PyGObject. It delivers the layout after the portal reports its zones, checks right-edge activation, disables capture, then enables the bottom edge. It also verifies rejection of an invalid direction. It uses a synthetic activation and needs no running compositor.
+With Wayland support enabled, test the input worker against a private D-Bus portal. The fixture requires Bubblewrap, D-Bus tools, Python 3 with dbus-python and PyGObject. It delivers the layout after the portal reports its zones, checks right-edge activation, disables capture, then enables the bottom edge. It also verifies rejection of an invalid direction, pointer-only capabilities and shutdown on lock, suspend and logout. With libportal support for InputCapture v2, clipboard and global shortcuts, it checks that a synthetic clipboard change and pointer crossing produce no read, a repeated shortcut press produces one read and the emergency shortcut stops the worker. No running compositor is required.
 
 ```sh
 sh src/unittests/net/isolated-wayland.sh build/gtk/src/unittests/net/PrivateChannelTests

@@ -12,6 +12,8 @@ exec bwrap --unshare-user --uid 0 --gid 0 --unshare-net --unshare-ipc --unshare-
   --setenv PATH /usr/bin --chdir /tmp /usr/bin/sh -eu -c '
     umask 077
     chmod 700 /etc/deskflow
+    mkdir -p /tmp/config/Deskflow
+    printf "[server]\nenableClipboard=true\n" >/tmp/config/Deskflow/Deskflow.conf
     printf "[\n    {\n        \"clipboard\": true,\n        \"identity\": \"test\",\n        \"keyboard\": false,\n        \"sha256\": \"%064d\"\n    }\n]\n" 0 >/etc/deskflow/clients-0.json
     exec /test clipboardWorker
   '

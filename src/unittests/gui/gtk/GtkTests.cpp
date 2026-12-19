@@ -502,6 +502,27 @@ private Q_SLOTS:
       QVERIFY(waitUntil([&] { return !visible(); }));
     }
     auto click = [&](const char *title) { return clickButton(GTK_WIDGET(visible()), title); };
+#ifdef Q_OS_LINUX
+    Settings::setValue(Settings::Server::EnableClipboard, false);
+    Settings::setValue(Settings::Core::ClipboardShortcut, QVariant());
+    for (const bool save : {false, true}) {
+      g_action_group_activate_action(G_ACTION_GROUP(m_app), "preferences", nullptr);
+      auto *dialog = GTK_WIDGET(visible());
+      auto *toggle = find(dialog, ADW_TYPE_SWITCH_ROW, "Send and receive individual items");
+      auto *shortcut = find(dialog, ADW_TYPE_COMBO_ROW, "Send current clipboard");
+      QVERIFY(toggle && shortcut);
+      QVERIFY(!active(toggle) && !gtk_widget_get_sensitive(shortcut));
+      QCOMPARE(adw_combo_row_get_selected(ADW_COMBO_ROW(shortcut)), 2u);
+      adw_switch_row_set_active(ADW_SWITCH_ROW(toggle), true);
+      QVERIFY(gtk_widget_get_sensitive(shortcut));
+      adw_combo_row_set_selected(ADW_COMBO_ROW(shortcut), 10);
+      QVERIFY(click(save ? "Save" : "Cancel"));
+      QVERIFY(waitUntil([&] { return !visible(); }));
+      QCOMPARE(Settings::value(Settings::Server::EnableClipboard).toBool(), save);
+      QCOMPARE(Settings::value(Settings::Core::ClipboardShortcut).toString(), save ? "Ctrl+Alt+K" : "Ctrl+Alt+C");
+    }
+    Settings::setValue(Settings::Server::EnableClipboard, false);
+#endif
     auto *layout = find(root, ADW_TYPE_ACTION_ROW, "Screen layout");
     QVERIFY(layout);
     for (bool save : {false, true}) {

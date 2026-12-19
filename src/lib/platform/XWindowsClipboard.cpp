@@ -20,6 +20,7 @@
 #include "platform/XWindowsUtil.h"
 
 #include <X11/Xatom.h>
+#include <QScopeGuard>
 #include <algorithm>
 #include <cstring>
 
@@ -33,10 +34,11 @@
 // XWindowsClipboard
 //
 
-XWindowsClipboard::XWindowsClipboard(Display *display, Window window, ClipboardID id)
+XWindowsClipboard::XWindowsClipboard(Display *display, Window window, ClipboardID id, bool singleFormat)
     : m_display(display),
       m_window(window),
-      m_id(id)
+      m_id(id),
+      m_singleFormat(singleFormat)
 {
   std::scoped_lock lock{m_mutex};
   // get some atoms
@@ -91,6 +93,7 @@ void XWindowsClipboard::lost(Time time)
   if (m_owner) {
     m_owner = false;
     m_timeLost = time;
+    clearReplies();
     clearCache();
   }
 }
@@ -144,6 +147,7 @@ bool XWindowsClipboard::addSimpleRequest(Window requestor, Atom target, ::Time t
 
   // handle targets
   std::string data;
+  const auto wipe = qScopeGuard([&] { deskflow::wipeString(data); });
   Atom type = None;
   int format = 0;
   if (target == m_atomTargets) {
@@ -516,9 +520,15 @@ void XWindowsClipboard::icccmFillCache()
     }
 
     // get the data
+    if (m_singleFormat && (converter->getFormat() == Format::HTML ||
+                           std::find(targets, targets + numTargets, target) == targets + numTargets))
+      continue;
     Atom actualTarget;
     std::string targetData;
+    const auto wipe = qScopeGuard([&] { deskflow::wipeString(targetData); });
     if (!icccmGetSelection(target, &actualTarget, &targetData)) {
+      if (m_singleFormat)
+        return;
       LOG_VERBOSE("  no data for target %s", XWindowsUtil::atomToString(m_display, target).c_str());
       continue;
     }
@@ -526,6 +536,8 @@ void XWindowsClipboard::icccmFillCache()
     // add to clipboard and note we've done it
     m_data[formatID] = converter->toIClipboard(targetData);
     m_added[formatID] = true;
+    if (m_singleFormat)
+      return;
     LOG(
         (CLOG_DEBUG "added format %d for target %s (%u %s)", formatID,
          XWindowsUtil::atomToString(m_display, target).c_str(), targetData.size(),
@@ -1343,6 +1355,11 @@ bool XWindowsClipboard::CICCCMGetClipboard::processEvent(Display *display, const
 //
 // XWindowsClipboard::Reply
 //
+
+XWindowsClipboard::Reply::~Reply()
+{
+  deskflow::wipeString(m_data);
+}
 
 XWindowsClipboard::Reply::Reply(Window requestor, Atom target, ::Time time)
     : m_requestor(requestor),

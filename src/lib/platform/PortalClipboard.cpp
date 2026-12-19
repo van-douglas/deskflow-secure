@@ -196,16 +196,15 @@ bool PortalClipboard::readSelectionIntoCache(
       g_strv_contains(mimeTypes, "application/x-kde-passwordManagerHint"))
     return false;
 
-  int seen = 0;
+  // One read per gesture. Never retry against a later selection or
+  // assemble multiple representations from potentially different owners.
   for (const auto &entry : kSupportedMimes) {
-    const int format = static_cast<int>(entry.format);
-    if ((seen & (1 << format)) || !g_strv_contains(mimeTypes, entry.mime))
+    if (!g_strv_contains(mimeTypes, entry.mime))
       continue;
     const int fd = xdp_session_selection_read(session, entry.mime);
-    if (fd >= 0 && transfer(Action::Import, format, fd))
-      seen |= 1 << format;
+    return fd >= 0 && transfer(Action::Import, static_cast<int>(entry.format), fd) && transfer(Action::Commit, 0, -1);
   }
-  return transfer(Action::Commit, 0, -1);
+  return false;
 }
 #else
 QByteArray PortalClipboard::readSelectionBytes(XdpSession *session, const char *mime, qint64 maxBytes)

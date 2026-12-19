@@ -3,9 +3,10 @@
 
 #include "Desktop.h"
 #include "Protocol.h"
+#include "SessionGuard.h"
 #include "common/LinuxNetworkPrivate.h"
-#include "common/PlatformInfo.h"
 #include <QCoreApplication>
+#include <QDebug>
 #include <QThread>
 #include <algorithm>
 #include <exception>
@@ -175,8 +176,11 @@ int runWorker(Role role, bool primary)
   prctl(PR_SET_NAME, input ? "deskflow-input" : "deskflow-clip");
   if (!input)
     return clipboardWorker(primary, link) ? 0 : 1;
-  if (!platform::isWayland())
-    return inputWorker(primary, link) ? 0 : 1;
+  SessionGuard guard;
+  if (!guard.start()) {
+    qWarning("Sharing requires an unlocked, active desktop session and access to logind and the session bus.");
+    return 1;
+  }
 
   // Qt can own the default GLib context. Keep it dispatching libportal
   // callbacks while Deskflow waits on the separate libei event queue.

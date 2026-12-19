@@ -13,6 +13,7 @@
 #include <QTemporaryFile>
 #include <QTest>
 #include <fcntl.h>
+#include <poll.h>
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
@@ -235,6 +236,12 @@ private Q_SLOTS:
     std::string data;
     QVERIFY(unseal(reply.right.get(), 128, data));
     QVERIFY(data.ends_with("temporary"));
+    // A second fetch cannot see this item, nor may a local application
+    // retrieve an outgoing transfer through the receiving clipboard.
+    QVERIFY(!core.call(Message(Op::GetSelection), true).right);
+    QCOMPARE(action(Op::Formats), 0);
+    QVERIFY(core.call(Message(Op::SetSelection, {0}, {}, seal(data))).args[0]);
+    QVERIFY(!core.call(Message(Op::GetSelection), true).right);
     QCOMPARE(action(Op::Formats), 1);
     int pipes[2];
     QVERIFY(!pipe2(pipes, O_CLOEXEC | O_NONBLOCK));
@@ -256,6 +263,60 @@ private Q_SLOTS:
     QVERIFY(Message(Op::KeyDown).send(core.requests));
     QVERIFY(!reply.read(core.requests, 500));
   }
+  void waylandClipboard()
+  {
+#if defined(HAVE_LIBPORTAL_CLIPBOARD) && defined(HAVE_LIBPORTAL_INPUTCAPTURE_RESTORE) &&                               \
+    defined(HAVE_LIBPORTAL_SHORTCUTS)
+    using namespace desktop;
+    if (!isolated())
+      QSKIP("Run with isolated-wayland.sh");
+    const auto grant = [] { return Message(Op::Peers, {128}, QByteArray(64, '0')); };
+    QVERIFY(input().call(Message(Op::Enable)).op == Op::Enable);
+    QCOMPARE(selection().call(grant()).args[0], 128);
+    QVERIFY(input().call(grant()).op == Op::Peers);
+    QVERIFY(input().call(Message(Op::Reconfigure, {int(DirectionMask::RightMask)})).op == Op::Reconfigure);
+    QTRY_VERIFY_WITH_TIMEOUT(QFile::exists("/tmp/selection") && QFile::exists("/tmp/bound"), 3000);
+    local::Packet event;
+    pollfd notification{selection().events.fd(), POLLIN, 0};
+    QCOMPARE(poll(&notification, 1, 100), 0);
+    QVERIFY(!QFile::exists("/tmp/reads"));
+    QVERIFY(!selection().call(Message(Op::GetSelection), true).right);
+    QFile send("/tmp/send");
+    QVERIFY(send.open(QIODevice::WriteOnly));
+    QVERIFY(selection().events.receive(event, 2000));
+    QCOMPARE(event.type, static_cast<uint32_t>(EventTypes::ClipboardGrabbed));
+    auto result = selection().call(Message(Op::GetSelection), true);
+    std::string item;
+    QVERIFY(result.right && unseal(result.right.get(), 128, item));
+    QVERIFY(item.ends_with("one item"));
+    QVERIFY(!selection().call(Message(Op::GetSelection), true).right);
+    QCOMPARE(poll(&notification, 1, 100), 0);
+    QFile reads("/tmp/reads");
+    QVERIFY(reads.open(QIODevice::ReadOnly));
+    QCOMPARE(reads.readAll(), QByteArray("1"));
+    QFile stop("/tmp/stop");
+    QVERIFY(stop.open(QIODevice::WriteOnly));
+    QTRY_VERIFY_WITH_TIMEOUT(!healthy(), 2000);
+#else
+    QSKIP("Needs InputCapture v2, Clipboard and GlobalShortcuts");
+#endif
+  }
+
+  void lockWorker()
+  {
+    using namespace desktop;
+    if (!isolated())
+      QSKIP("Run with isolated-wayland.sh");
+    QVERIFY(healthy());
+    const QByteArray interruption = qgetenv("DESKFLOW_TEST_INTERRUPT");
+    QFile request("/tmp/interrupt");
+    QVERIFY(request.open(QIODevice::WriteOnly));
+    QCOMPARE(request.write(interruption), interruption.size());
+    request.close();
+    QTRY_VERIFY_WITH_TIMEOUT(!healthy(), 2000);
+    QVERIFY(!input().requests.alive());
+  }
+
   void waylandWorker()
   {
     using namespace desktop;
@@ -266,9 +327,12 @@ private Q_SLOTS:
     const auto configure = [&](DirectionMask side) {
       return worker.call(Message(Op::Reconfigure, {int(side)})).op == Op::Reconfigure;
     };
+    QVERIFY(worker.call(Message(Op::Enable)).op == Op::Enable);
+    QVERIFY(worker.call(Message(Op::Peers)).op == Op::Peers);
+    QVERIFY(!QFile::exists("/tmp/connected"));
+    QVERIFY(worker.call(Message(Op::Peers, {}, QByteArray(64, '0'))).op == Op::Peers);
     // Let the portal finish reporting zones before sending any layout.
     QTRY_VERIFY_WITH_TIMEOUT(QFile::exists("/tmp/connected"), 3000);
-    QVERIFY(worker.call(Message(Op::Peers, {}, QByteArray(64, '0'))).op == Op::Peers);
     QVERIFY(configure(RightMask));
     QTRY_VERIFY_WITH_TIMEOUT(QFile::exists("/tmp/right"), 3000);
     local::Packet activation;

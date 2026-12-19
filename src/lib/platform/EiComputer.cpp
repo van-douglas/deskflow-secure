@@ -86,8 +86,9 @@ EiComputer::EiComputer(bool isPrimary, IEventQueue *events, bool usePortal, bool
   }
 }
 
-void EiComputer::startPortal(bool keyboard, bool clipboard)
+void EiComputer::startPortal(bool keyboard, bool clipboard, std::uint32_t clipboardHotkey)
 {
+  m_clipboardHotkey = clipboardHotkey;
   m_keyboardAllowed = keyboard;
   m_clipboardAllowed = clipboard;
 #ifdef Q_OS_LINUX
@@ -781,7 +782,8 @@ bool EiComputer::onHotkey(KeyButton button, bool isPressed, KeyModifierMask mask
   // released before the letter, and an auto-repeat is not a new gesture.
   if (const auto held = m_pressedHotkeys.find(button); held != m_pressedHotkeys.end()) {
     if (!isPressed) {
-      sendEvent(EventTypes::PrimaryComputerHotkeyUp, HotKeyInfo::alloc(held->second));
+      if (held->second)
+        sendEvent(EventTypes::PrimaryComputerHotkeyUp, HotKeyInfo::alloc(held->second));
       m_pressedHotkeys.erase(held);
     }
     return true;
@@ -794,6 +796,13 @@ bool EiComputer::onHotkey(KeyButton button, bool isPressed, KeyModifierMask mask
   const auto id = binding->second.findByMask(mask);
   if (!id)
     return false;
+  const bool fresh = m_keyState->consumeShortcutModifiers(mask);
+  if (id == m_clipboardHotkey && !fresh) {
+    // Consume the entire ambiguous gesture, including repeats and release.
+    m_pressedHotkeys.emplace(button, 0);
+    LOG_WARN("Clipboard shortcut ignored. Release all keys and press the full shortcut again.");
+    return true;
+  }
   m_pressedHotkeys.emplace(button, id);
   sendEvent(EventTypes::PrimaryComputerHotkeyDown, HotKeyInfo::alloc(id));
   return true;
@@ -820,8 +829,10 @@ void EiComputer::onKeyEvent(ei_event *event)
 
 void EiComputer::resetKeyboard()
 {
-  for (const auto &[button, id] : m_pressedHotkeys)
-    sendEvent(EventTypes::PrimaryComputerHotkeyUp, HotKeyInfo::alloc(id));
+  for (const auto &[button, id] : m_pressedHotkeys) {
+    if (id)
+      sendEvent(EventTypes::PrimaryComputerHotkeyUp, HotKeyInfo::alloc(id));
+  }
   m_pressedHotkeys.clear();
   if (m_isPrimary)
     m_keyState->endCapture(getEventTarget());

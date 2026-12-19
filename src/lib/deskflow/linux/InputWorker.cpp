@@ -159,7 +159,7 @@ struct Controller
     }
 #if WINAPI_LIBEI
     if (auto *ei = dynamic_cast<EiComputer *>(&device))
-      ei->startPortal(access.keyboard(), access.clipboard());
+      ei->startPortal(access.keyboard(), access.clipboard(), sendKey);
 #endif
   }
 

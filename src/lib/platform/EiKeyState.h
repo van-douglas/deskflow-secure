@@ -42,6 +42,8 @@ public:
   );
   void updateLockedModifiers(xkb_mod_mask_t lockedMods);
   void sendCapturedKey(void *target, KeyButton button, KeyID key, bool pressed);
+  // Record a shortcut and return whether its modifiers were freshly pressed.
+  bool consumeShortcutModifiers(KeyModifierMask mask);
   void endCapture(void *target);
   bool hasHeldKeys() const;
   void clearStaleModifiers() override;
@@ -64,6 +66,9 @@ private:
   // in separate XKB states. XKB tracks physical key counts only in the former.
   std::unique_ptr<xkb_state, decltype(&xkb_state_unref)> m_physicalKeys{nullptr, xkb_state_unref};
   std::map<KeyButton, KeyID> m_capturedKeys;
+  KeyModifierMask m_reportedModifiers = 0;
+  KeyModifierMask m_shortcutModifiers = 0;
+  KeyModifierMask m_freshModifiers = 0;
 };
 
 } // namespace deskflow

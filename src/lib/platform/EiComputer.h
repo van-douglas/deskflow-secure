@@ -47,7 +47,7 @@ class EiComputer : public PlatformComputer
 
 public:
   EiComputer(bool isPrimary, IEventQueue *events, bool usePortal, bool deferPortal = false);
-  void startPortal(bool keyboard, bool clipboard);
+  void startPortal(bool keyboard, bool clipboard, std::uint32_t clipboardHotkey = 0);
   bool sendPortalClipboard() const;
   bool keyboardAllowed() const
   {
@@ -262,6 +262,7 @@ private:
   using HotKeyMap = std::map<KeyID, HotKeySet>;
 
   HotKeyMap m_hotkeys;
+  std::uint32_t m_clipboardHotkey = 0;
   std::map<KeyButton, uint32_t> m_pressedHotkeys;
   [[no_unique_address]] XDGPowerManager m_powerManager;
 };

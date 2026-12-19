@@ -19,6 +19,15 @@
 #include <utility>
 
 namespace deskflow {
+namespace {
+KeyModifierMask modifierForKey(KeyID key)
+{
+  KeyMap::KeyItem item;
+  item.m_id = key;
+  KeyMap::initModifierKey(item);
+  return item.m_generates;
+}
+} // namespace
 
 EiKeyState::EiKeyState(EiComputer *computer, IEventQueue *events)
     : KeyState(
@@ -47,6 +56,7 @@ void EiKeyState::initDefaultKeymap()
   }
   m_xkbState = xkb_state_new(m_xkbKeymap);
   m_physicalKeys.reset();
+  m_reportedModifiers = m_shortcutModifiers = m_freshModifiers = 0;
 }
 
 void EiKeyState::init(int fd, size_t len)
@@ -83,6 +93,7 @@ void EiKeyState::init(int fd, size_t len)
   }
   m_xkbState = xkb_state_new(m_xkbKeymap);
   m_physicalKeys.reset();
+  m_reportedModifiers = m_shortcutModifiers = m_freshModifiers = 0;
 }
 
 EiKeyState::~EiKeyState()
@@ -145,8 +156,31 @@ void EiKeyState::sendCapturedKey(void *target, KeyButton button, KeyID key, bool
   }
 
   const auto mask = pollActiveModifiers();
+  m_shortcutModifiers &= mask;
+  m_freshModifiers &= mask;
+  if (pressed) {
+    const auto modifier = modifierForKey(key);
+    if (!modifier)
+      consumeShortcutModifiers(mask);
+    else if (!repeat)
+      m_freshModifiers |= modifier & mask;
+  }
   onKey(button, pressed, mask);
   sendKeyEvent(target, pressed, repeat, key, mask, 1, button);
+}
+
+bool EiKeyState::consumeShortcutModifiers(KeyModifierMask mask)
+{
+  // A partial report between the modifier press and the first letter must
+  // not turn Ctrl+C into plain C. Reconcile only modifiers used in a chord
+  // and independently confirmed by the compositor.
+  constexpr auto commands = KeyModifierControl | KeyModifierAlt | KeyModifierSuper | KeyModifierShift;
+  m_shortcutModifiers |= mask & m_reportedModifiers & commands;
+
+  // A snapshot or a modifier left down from a previous shortcut is not a
+  // fresh gesture. Only physical presses can authorize a captured send.
+  const auto fresh = std::exchange(m_freshModifiers, 0);
+  return (fresh & commands) == (mask & commands);
 }
 
 void EiKeyState::endCapture(void *target)
@@ -154,6 +188,7 @@ void EiKeyState::endCapture(void *target)
   // A paused or removed keyboard does not send the missing releases.
   const auto keys = std::exchange(m_capturedKeys, {});
   m_physicalKeys.reset();
+  m_reportedModifiers = m_shortcutModifiers = m_freshModifiers = 0;
   clearStaleModifiers();
   const auto mask = pollActiveModifiers();
   for (const auto &[button, key] : keys) {
@@ -402,9 +437,10 @@ void EiKeyState::updateXkbState(uint32_t keyval, bool isPressed)
   const auto after = xkb_state_serialize_mods(m_physicalKeys.get(), XKB_STATE_MODS_DEPRESSED);
   const auto reported = xkb_state_serialize_mods(m_xkbState, XKB_STATE_MODS_DEPRESSED);
   const auto delta = before ^ after;
-  updateCaptureModifiers(
-      (reported & ~delta) | (after & delta), xkb_state_serialize_mods(m_xkbState, XKB_STATE_MODS_LATCHED),
-      xkb_state_serialize_mods(m_xkbState, XKB_STATE_MODS_LOCKED), pollActiveGroup()
+  // This local prediction is not a compositor report.
+  xkb_state_update_mask(
+      m_xkbState, (reported & ~delta) | (after & delta), xkb_state_serialize_mods(m_xkbState, XKB_STATE_MODS_LATCHED),
+      xkb_state_serialize_mods(m_xkbState, XKB_STATE_MODS_LOCKED), 0, 0, pollActiveGroup()
   );
 }
 
@@ -418,8 +454,23 @@ void EiKeyState::updateCaptureModifiers(
     m_physicalKeys.reset(m_xkbState);
     m_xkbState = xkb_state_new(m_xkbKeymap);
   }
-  // A partial report must not lift a key still held in this capture.
-  // Otherwise the client temporarily releases Ctrl to type a plain letter.
+  // A compositor shortcut can change focus and consume the key-up. If an
+  // ordered report drops a modifier used in that shortcut, release its
+  // captured buttons too. Otherwise a stale Alt can turn Ctrl+C into Send.
+  m_reportedModifiers = convertModMask(depressed);
+  m_freshModifiers &= m_reportedModifiers;
+  const auto released = m_shortcutModifiers & ~m_reportedModifiers;
+  if (released) {
+    for (auto it = m_capturedKeys.begin(); it != m_capturedKeys.end();) {
+      const auto [button, key] = *it++;
+      if (modifierForKey(key) & released) {
+        updateXkbState(button, false);
+        sendCapturedKey(m_computer ? m_computer->getEventTarget() : nullptr, button, key, false);
+      }
+    }
+    m_shortcutModifiers &= ~released;
+  }
+
   depressed |= xkb_state_serialize_mods(m_physicalKeys.get(), XKB_STATE_MODS_DEPRESSED);
   xkb_state_update_mask(m_xkbState, depressed, latched, locked, 0, 0, group);
 }

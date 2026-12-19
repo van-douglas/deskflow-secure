@@ -20,6 +20,9 @@ private Q_SLOTS:
   void captureModifiersWithoutKeyDown();
   void physicalCtrlBetweenModifierReports();
   void ctrlHeldAcrossEmptyModifierReport();
+  void workspaceSwitchMissingModifierRelease_data();
+  void workspaceSwitchMissingModifierRelease();
+  void capturedClipboardNeedsFreshModifiers();
   void captureInterruptedWithKeysDown();
 #ifdef HAVE_LIBEIS
   void clientKeyboardPauseAndLeave();

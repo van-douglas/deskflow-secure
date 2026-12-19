@@ -83,7 +83,8 @@ void Window::preferences()
 #ifdef Q_OS_LINUX
   auto *sharing = group(
       form.body, "Clipboard",
-      "Enable on both computers and grant clipboard permission when pairing. Copy normally, then use the shortcut on "
+      "Enable on both computers and grant clipboard permission when pairing. Copy normally, release all keys, then "
+      "press the full shortcut on "
       "the source computer. Received items expire in Deskflow after one minute."
   );
   auto *clipboard = flag(sharing, "Send and receive individual items", Server::EnableClipboard);

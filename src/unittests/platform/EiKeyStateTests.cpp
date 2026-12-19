@@ -288,6 +288,125 @@ void EiKeyStateTests::ctrlHeldAcrossEmptyModifierReport()
   QVERIFY(!client.hasHeldKeys());
 }
 
+void EiKeyStateTests::workspaceSwitchMissingModifierRelease_data()
+{
+  QTest::addColumn<bool>("missingCtrl");
+  QTest::addColumn<bool>("missingAlt");
+  QTest::newRow("normal") << false << false;
+  QTest::newRow("Ctrl") << true << false;
+  QTest::newRow("Alt") << false << true;
+  QTest::newRow("both") << true << true;
+}
+
+void EiKeyStateTests::workspaceSwitchMissingModifierRelease()
+{
+  QFETCH(bool, missingCtrl);
+  QFETCH(bool, missingAlt);
+  TestAppUtil appUtil;
+  EventQueue queue;
+  RecordedKeys server(queue);
+  constexpr KeyButton alt = 64;
+  constexpr KeyButton right = 114;
+  constexpr KeyButton v = 55;
+  constexpr xkb_mod_mask_t xkbAlt = 1u << 3;
+  auto relay = [&](KeyButton button, KeyID id, bool pressed) {
+    server.updateXkbState(button, pressed);
+    server.sendCapturedKey(nullptr, button, id, pressed);
+  };
+
+  server.updateCaptureModifiers(0, 0, 0, 0);
+  relay(LeftCtrlKeycode, kKeyControl_L, true);
+  server.updateCaptureModifiers(XkbControl, 0, 0, 0);
+  relay(alt, kKeyAlt_L, true);
+  server.updateCaptureModifiers(XkbControl | xkbAlt, 0, 0, 0);
+  relay(right, kKeyRight, true);
+  relay(right, kKeyRight, false);
+  // Switching workspaces is not itself a release. A repeated shortcut with
+  // both modifiers held must still reach the client.
+  server.updateCaptureModifiers(XkbControl | xkbAlt, 0, 0, 0);
+  relay(right, kKeyRight, true);
+  QCOMPARE(server.keys.back().mask, KeyModifierControl | KeyModifierAlt);
+  relay(right, kKeyRight, false);
+
+  // The compositor reports the release but the individual key-up may be
+  // lost as focus changes. Keep Ctrl until its own report arrives.
+  if (!missingAlt)
+    relay(alt, kKeyAlt_L, false);
+  server.updateCaptureModifiers(XkbControl, 0, 0, 0);
+  QCOMPARE(server.pollActiveModifiers(), KeyModifierControl);
+  if (!missingCtrl)
+    relay(LeftCtrlKeycode, kKeyControl_L, false);
+  server.updateCaptureModifiers(0, 0, 0, 0);
+  QVERIFY(!server.hasHeldKeys());
+  QCOMPARE(server.keys.size(), 8u);
+  QCOMPARE(server.keys[6].button, alt);
+  QVERIFY(!server.keys[6].pressed);
+  QCOMPARE(server.keys[7].button, LeftCtrlKeycode);
+  QVERIFY(!server.keys[7].pressed);
+
+  // Late releases must not duplicate events or turn Ctrl+V into Ctrl+Alt+V.
+  if (missingAlt)
+    relay(alt, kKeyAlt_L, false);
+  if (missingCtrl)
+    relay(LeftCtrlKeycode, kKeyControl_L, false);
+  QCOMPARE(server.keys.size(), 8u);
+  relay(LeftCtrlKeycode, kKeyControl_L, true);
+  relay(v, 'v', true);
+  QCOMPARE(server.keys.back().mask, KeyModifierControl);
+  relay(v, 'v', false);
+  relay(LeftCtrlKeycode, kKeyControl_L, false);
+  QVERIFY(!server.hasHeldKeys());
+}
+
+void EiKeyStateTests::capturedClipboardNeedsFreshModifiers()
+{
+  TestAppUtil appUtil;
+  EventQueue queue;
+  RecordedKeys server(queue);
+  constexpr KeyButton alt = 64;
+  constexpr KeyButton right = 114;
+  constexpr auto chord = KeyModifierControl | KeyModifierAlt;
+  constexpr xkb_mod_mask_t xkbAlt = 1u << 3;
+
+  auto press = [&](KeyButton button, KeyID key) {
+    server.updateXkbState(button, true);
+    server.sendCapturedKey(nullptr, button, key, true);
+  };
+  auto pressChord = [&] {
+    press(LeftCtrlKeycode, kKeyControl_L);
+    press(alt, kKeyAlt_L);
+    QCOMPARE(server.pollActiveModifiers(), chord);
+  };
+
+  // A snapshot alone, or carrying modifiers over a workspace switch,
+  // must not authorize sending even if no release report ever arrives.
+  server.updateCaptureModifiers(XkbControl | xkbAlt, 0, 0, 0);
+  QVERIFY(!server.consumeShortcutModifiers(chord));
+  server.endCapture(nullptr);
+  pressChord();
+  press(right, kKeyRight);
+  server.updateXkbState(right, false);
+  server.sendCapturedKey(nullptr, right, kKeyRight, false);
+  QVERIFY(!server.consumeShortcutModifiers(chord));
+  server.endCapture(nullptr);
+
+  // A contradictory report before the letter disqualifies this gesture.
+  pressChord();
+  server.updateCaptureModifiers(XkbControl, 0, 0, 0);
+  QVERIFY(!server.consumeShortcutModifiers(chord));
+  server.endCapture(nullptr);
+
+  pressChord();
+  server.updateCaptureModifiers(XkbControl | xkbAlt, 0, 0, 0);
+  QVERIFY(server.consumeShortcutModifiers(chord));
+  QVERIFY(!server.consumeShortcutModifiers(chord));
+  server.endCapture(nullptr);
+  constexpr KeyButton super = 133;
+  press(super, kKeySuper_L);
+  press(LeftCtrlKeycode, kKeyControl_L);
+  QVERIFY(server.consumeShortcutModifiers(KeyModifierControl | KeyModifierSuper));
+}
+
 void EiKeyStateTests::captureInterruptedWithKeysDown()
 {
   TestAppUtil appUtil;

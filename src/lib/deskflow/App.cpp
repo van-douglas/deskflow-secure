@@ -46,7 +46,7 @@ App::App(IEventQueue *events, const QString &processName)
 {
   assert(s_instance == nullptr);
   s_instance = this;
-#if defined(WINAPI_XWINDOWS) or defined(WINAPI_LIBEI)
+#if !defined(Q_OS_LINUX) && (defined(WINAPI_XWINDOWS) || defined(WINAPI_LIBEI))
   deskflow::platform::setAppId();
 #endif
 }

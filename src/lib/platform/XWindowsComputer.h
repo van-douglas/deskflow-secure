@@ -205,7 +205,7 @@ private:
   FilteredKeycodes m_filtered;
 
   // clipboards
-  XWindowsClipboard *m_clipboard[kClipboardEnd];
+  XWindowsClipboard *m_clipboard[kClipboardEnd]{};
   uint32_t m_sequenceNumber = 0;
 
   // screen saver stuff

@@ -31,6 +31,11 @@ class IStream
 public:
   IStream() = default;
   virtual ~IStream() = default;
+  // Empty until a TLS peer has passed pin verification.
+  virtual std::string verifiedPin() const
+  {
+    return {};
+  }
   virtual const PeerPermissions &peerPermissions() const
   {
     static const PeerPermissions denied;

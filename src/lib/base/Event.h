@@ -79,6 +79,14 @@ public:
     // do nothing
   }
 
+  // Events carrying C++ objects must use the matching destructor.
+  template <class T> static Event owned(EventTypes type, void *target, T *data)
+  {
+    Event event(type, target, static_cast<void *>(data));
+    event.m_delete = [](void *p) { delete static_cast<T *>(p); };
+    return event;
+  }
+
   //! @name manipulators
   //@{
 
@@ -97,7 +105,7 @@ public:
 
     default:
       if ((event.getFlags() & EventFlags::DontFreeData) == 0) {
-        free(event.getData());
+        event.m_delete(event.getData());
         delete event.getDataObject();
       }
       break;
@@ -174,4 +182,5 @@ private:
   void *m_data = nullptr;
   Flags m_flags = EventFlags::NoFlags;
   EventData *m_dataObject = nullptr;
+  void (*m_delete)(void *) = std::free;
 };

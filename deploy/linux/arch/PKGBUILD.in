@@ -26,6 +26,7 @@ depends=(
   libstdc++
   libx11
   libxext
+  libxfixes
   libxi
   libxinerama
   libxkbcommon

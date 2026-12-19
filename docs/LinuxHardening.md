@@ -78,11 +78,40 @@ Same-user malware can still cause prompts, revoke access, disrupt the desktop or
 
 The shipped service uses software keys. A YubiKey used for administrator authentication does not automatically store Deskflow's key. [Yubico documents Ed25519 support on compatible PIV firmware](https://docs.yubico.com/hardware/yubikey/yk-tech-manual/yk5-apps-piv.html). A future token backend would need on-device generation, restricted access, PIN or touch policy, reconnect testing and recovery on token loss. The [TPM2 OpenSSL provider](https://github.com/tpm2-software/tpm2-openssl/blob/master/docs/asymmetric.md) documents RSA and ECDSA signing. Those signature schemes cannot directly replace Deskflow's required Ed25519 identity. No hardware backend is enabled.
 
+## Phase 3 — Separate desktop access from the network core
+
+Install the matching GUI, core and system services together. Quit any older instance before launching the new package. Existing Phase 2 identities, pairings and network rules still apply. No additional service or listening port is required. The core starts two children from the installed executable. While sharing, `ps -C deskflow-core,deskflow-input,deskflow-clip -o pid,ppid,comm` shows the three roles. All run under your desktop account.
+
+| Process | Access it needs | Limits during sharing |
+| --- | --- | --- |
+| `deskflow-core` | Approved LAN sockets, TLS, the signer channel, layout and session routing | Cannot open a new desktop or D-Bus socket. It can still see plaintext exchanged with approved peers. |
+| `deskflow-input` | Local display, portal session, pointer and keyboard | No LAN broker or signer. Keyboard events require a keyboard grant. Only a client can receive synthetic network input. |
+| `deskflow-clip` | Selection cache, bounded transfers and the protected grant file | Cannot create sockets after setup. On X11 it retains a dedicated display connection. On Wayland it receives selection pipes. |
+
+### Private control channels
+
+The GUI passes the core a private socket at launch. Linux has no named core control socket to find or reconnect to. A standalone core has no GUI controller. The GUI checks the child process and the core checks its launcher. This binds a running session to its launcher. It does not certify the launcher's executable or environment.
+
+Each worker has separate request and event channels. A third channel connects the two workers for Wayland selection transfers. The channels use [Unix sequenced packets and per-message credentials](https://man7.org/linux/man-pages/man7/unix.7.html), a process descriptor for the expected peer, increasing sequence numbers and a 16 KiB payload limit. The receiver rejects unexpected senders, duplicate or skipped sequence numbers, malformed lengths and unsolicited descriptors. An unknown operation, lost worker or failed sandbox stops sharing. Restart Deskflow after fixing the reported error.
+
+### Input and clipboard grants
+
+The core reports the fingerprints of authenticated, connected peers. Both workers independently read the system grants and check that the file is still current before using a permission. With multiple clients, the workers enable the capabilities needed by the group. The server enforces the permissions of each individual destination. Workers rely on the core to report which peers are live. A compromised core could claim an existing grant or misuse a capability within that grant.
+
+The clipboard worker and core exchange sealed memory files, capped at the configured limit and an absolute 64 MiB. Incomplete pipe reads, excessive sizes and recognized private-key text are rejected. A change to the active grant set clears cached transfers. On X11, XFixes reports new copies made after authorization. Copy again after pairing if the item predates the connection.
+
+On Wayland the [clipboard portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Clipboard.html) associates selection requests with the desktop session. The input worker opens the pipe and passes it to the clipboard worker for reading, conversion or writing. The input worker still holds session authority and briefly has the descriptor. Compromising that worker could expose the selection. X11 clients that share one display can also have broader desktop access than the application intends.
+
+### System restrictions and remaining risks
+
+The workers start before the core obtains its signing channel. The core discards unrelated inherited descriptors and closes its identity approval bus after startup. The existing network policy applies before desktop work. Role-specific [seccomp filters](https://man7.org/linux/man-pages/man2/seccomp.2.html) restrict process creation, execution, cross-process memory access and sockets. [Landlock](https://docs.kernel.org/userspace-api/landlock.html) limits new file opens. The input worker can update portal state in `$XDG_STATE_HOME/Deskflow/` (normally `~/.local/state/Deskflow/`). The first run moves an existing `Deskflow.state` file there. Logs, when enabled, use the configured file. External rotation or replacing an allowed configuration file can require a restart.
+
+File restrictions apply after initialization. Already open descriptors retain their authority. Where the kernel and headers support Landlock thread synchronization, the rules also cover pre-existing threads. On older systems, existing library threads may retain broader file access. The GUI, login session, compositor, system services and installed software remain trusted. These controls limit the effects of a compromise. They cannot protect a fully compromised desktop. Use Wayland where possible and leave keyboard and clipboard permissions off unless needed.
+
 ## Planned phases
 
 | Phase | Work | Verification goal |
 | --- | --- | --- |
-| 3 — Separate sensitive capabilities | Separate input handling, network access, identity operations and authorization. Give each process only the needed IPC and desktop permissions. | Compromising a single component does not automatically expose every capability. |
 | 4 — Minimize sensitive data | Request clipboard access only when enabled, offer one-time transfers, stop sharing on lock, clear buffers and provide an emergency disconnect. | A mouse-only session never requests clipboard access, and lock or disconnect stops further sharing. |
 | 5 — Enforce application isolation | Constrain files, D-Bus services and process execution. Evaluate AppArmor or SELinux profiles and maintain negative tests. | Attempts to open unrelated data, call unrelated services or execute arbitrary programs fail in automated tests. |
 

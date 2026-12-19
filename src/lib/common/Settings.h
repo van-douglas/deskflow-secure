@@ -197,6 +197,9 @@ public:
   static bool isWritable();
   static bool isPortableMode();
   static QString settingsFile();
+#ifdef Q_OS_LINUX
+  static QString stateDirectory();
+#endif
   static QString settingsPath();
   static QString serverConfigFile();
   static QString tlsDir();

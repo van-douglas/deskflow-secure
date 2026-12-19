@@ -6,6 +6,7 @@
  */
 
 #pragma once
+#include <QtGlobal>
 
 #include "deskflow/ClipboardTypes.h"
 #include "deskflow/IComputer.h"
@@ -176,6 +177,9 @@ public:
   modify options that aren't given in \c options.
   */
   void setOptions(const OptionsList &options);
+#ifdef Q_OS_LINUX
+  void setDesktopPeers(const std::string &pins, size_t clipboardLimit);
+#endif
 
   //! Set clipboard sequence number
   /*!

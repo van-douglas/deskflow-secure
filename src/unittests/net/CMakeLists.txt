@@ -42,6 +42,13 @@ if(UNIX)
 endif()
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  create_test(
+    NAME PrivateChannelTests
+    DEPENDS app
+    LIBS net base arch io mt
+    SOURCE PrivateChannelTests.cpp
+    WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/src/lib/net"
+  )
   target_sources(SecureSocketTests PRIVATE TestPairings.cpp ${CMAKE_SOURCE_DIR}/src/lib/net/LocalCertificate.cpp)
   target_link_libraries(SecureSocketTests identity-pem)
   target_link_libraries(SecureUtilsTests identity-pem)

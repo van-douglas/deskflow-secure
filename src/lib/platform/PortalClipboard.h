@@ -19,6 +19,19 @@ class EiClipboard;
 class PortalClipboard
 {
 public:
+#ifdef Q_OS_LINUX
+  // The portal binds selection requests to the input session. Only pass
+  // pipe descriptors and format identifiers through that process.
+  enum class Action
+  {
+    Clear,
+    Import,
+    Commit,
+    Formats,
+    Export
+  };
+  static inline int (*transfer)(Action, int, int) = nullptr;
+#endif
   struct SupportedMime
   {
     const char *mime;
@@ -41,7 +54,9 @@ public:
   static const SupportedMime *pickSupportedMime(const char *const *available);
   static QByteArray encodeFormat(IClipboard::Format format, const QByteArray &data);
   static QByteArray decodeFormat(IClipboard::Format format, const QByteArray &bytes);
+#ifndef Q_OS_LINUX
   static QByteArray readSelectionBytes(XdpSession *session, const char *mime, qint64 maxBytes);
+#endif
 
   /// Advertise the cache's formats to the portal selection.
   static void claimOwnership(EiClipboard *cache, XdpSession *session);

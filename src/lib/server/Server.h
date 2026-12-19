@@ -305,6 +305,7 @@ private:
 
   // process options from configuration
   void processOptions();
+  void updateDesktopAccess();
 
   // event handlers
   void handleShapeChanged(BaseClientProxy *client);

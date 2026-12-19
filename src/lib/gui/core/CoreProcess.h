@@ -12,6 +12,9 @@
 #include "gui/FileTail.h"
 #include "gui/config/ServerConfig.h"
 
+#ifdef Q_OS_LINUX
+#include "common/PrivateChannel.h"
+#endif
 #include <QMutex>
 #include <QObject>
 #include <QProcess>
@@ -131,6 +134,9 @@ private:
   QString m_secureSocketVersion;
   std::optional<ProcessMode> m_lastProcessMode = std::nullopt;
   QTimer m_retryTimer;
+#ifdef Q_OS_LINUX
+  local::Fd m_control;
+#endif
   quint64 m_ipcGeneration = 0;
   deskflow::gui::ipc::CoreIpcClient *m_coreIpcClient = nullptr;
   deskflow::gui::ipc::DaemonIpcClient *m_daemonIpcClient = nullptr;

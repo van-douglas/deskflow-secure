@@ -145,6 +145,9 @@ void CoreProcess::daemonIpcClientConnected()
 
 void CoreProcess::checkExistingProcess()
 {
+#ifdef Q_OS_LINUX
+  qWarning("An existing core belongs to another launch. Stop it before starting another.");
+#else
   qInfo("checking existing core");
 
   auto *client = new ipc::CoreIpcClient(this);
@@ -160,12 +163,21 @@ void CoreProcess::checkExistingProcess()
     client->deleteLater();
   });
   client->connectToServer();
+#endif
 }
 
 void CoreProcess::onProcessFinished(int exitCode, QProcess::ExitStatus)
 {
   using enum ProcessState;
   setConnectionState(ConnectionState::Disconnected);
+#ifdef Q_OS_LINUX
+  m_control = local::Fd();
+  if (m_coreIpcClient) {
+    m_coreIpcClient->disconnectFromServer();
+    m_coreIpcClient->deleteLater();
+    m_coreIpcClient = nullptr;
+  }
+#endif
 
   if (m_retryTimer.isActive()) {
     m_retryTimer.stop();
@@ -223,7 +235,14 @@ void CoreProcess::startForegroundProcess(const QStringList &args)
   qInfo("running command: %s", qPrintable(quoted));
 
 #ifdef Q_OS_LINUX
-  lan::configureCore(*m_process);
+  local::Pair control;
+  if (!control.create()) {
+    setProcessState(Stopped);
+    Q_EMIT error(Error::StartFailed);
+    return;
+  }
+  m_control = std::move(control.local);
+  lan::configureCore(*m_process, control.remote.get());
 #endif
 
   m_process->start(m_appPath, args);
@@ -454,8 +473,15 @@ void CoreProcess::start(std::optional<ProcessMode> processModeOption)
           return;
         }
 
-        // Delay briefly to give the core process time to start its IPC server.
-        QTimer::singleShot(kRetryDelay, this, [this] {
+    // The Linux endpoint is already connected before exec.
+#ifdef Q_OS_LINUX
+        constexpr int delay = 0;
+#else
+        constexpr int delay = kRetryDelay;
+#endif
+        QTimer::singleShot(delay, this, [this, launch = m_process ? m_process->processId() : 0] {
+          if ((m_process ? m_process->processId() : 0) != launch)
+            return;
           if (m_processState != ProcessState::Started) {
             return;
           }
@@ -491,7 +517,15 @@ void CoreProcess::start(std::optional<ProcessMode> processModeOption)
               m_coreIpcClient = nullptr;
           });
 
+#ifdef Q_OS_LINUX
+          if (!desktop || !m_coreIpcClient->connectPrivate(std::move(m_control), m_process->processId())) {
+            qWarning("could not authenticate the private core channel");
+            if (desktop)
+              m_process->terminate();
+          }
+#else
           m_coreIpcClient->connectToServer(desktop ? m_process->processId() : 0);
+#endif
         });
       },
       static_cast<Qt::ConnectionType>(Qt::SingleShotConnection | Qt::QueuedConnection)

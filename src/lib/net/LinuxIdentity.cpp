@@ -11,6 +11,7 @@
 #include <QDBusPendingReply>
 #include <QDBusReply>
 #include <QDBusUnixFileDescriptor>
+#include <QScopeGuard>
 #include <openssl/ssl.h>
 #include <poll.h>
 #include <sys/socket.h>
@@ -33,9 +34,9 @@ QDBusMessage request(const char *method)
   return message;
 }
 
-Certificate fetch()
+Certificate fetch(const QDBusConnection &bus)
 {
-  QDBusReply<QByteArray> result = QDBusConnection::systemBus().call(request(get), QDBus::Block, 5000);
+  QDBusReply<QByteArray> result = bus.call(request(get), QDBus::Block, 5000);
   Certificate cert(nullptr, X509_free);
   if (!result.isValid())
     return cert;
@@ -53,7 +54,7 @@ Certificate fetch()
 
 QByteArray fingerprint()
 {
-  const auto cert = fetch();
+  const auto cert = fetch(QDBusConnection::systemBus());
   return cert ? sslCertFingerprint(cert.get(), QCryptographicHash::Sha256).data : QByteArray{};
 }
 
@@ -74,12 +75,15 @@ void replace(QObject *context, const QByteArray &previous, std::function<void(bo
 
 QString start(bool server)
 {
-  auto cert = fetch();
+  const auto name = QStringLiteral("deskflow-core-approval");
+  const auto disconnect = qScopeGuard([&] { QDBusConnection::disconnectFromBus(name); });
+  const auto bus = QDBusConnection::connectToBus(QDBusConnection::SystemBus, name);
+  auto cert = fetch(bus);
   if (!cert)
     return "Deskflow identity unavailable. Install the matching system package and check the identity service.";
   auto call = request(open);
   call << server << sslCertFingerprint(cert.get(), QCryptographicHash::Sha256).data;
-  const QDBusReply<QDBusUnixFileDescriptor> result = QDBusConnection::systemBus().call(call, QDBus::Block, 120000);
+  const QDBusReply<QDBusUnixFileDescriptor> result = bus.call(call, QDBus::Block, 120000);
   if (!result.isValid() || !result.value().isValid())
     return "Identity approval failed. Run the installed Deskflow core and check Polkit and the network policy.";
   const auto fd = result.value().fileDescriptor();

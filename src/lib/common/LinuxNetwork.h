@@ -15,7 +15,7 @@ namespace deskflow::lan {
 bool metadataOnly(int argc, char **argv);
 bool initialize(bool core, const std::function<void()> &registerPortal = {});
 bool active();
-void configureCore(QProcess &process);
+void configureCore(QProcess &process, int control = -1);
 const std::optional<Policy> &policy();
 QString checkAccess(bool server, const QString &hosts);
 int listenSocket(const sockaddr *local);

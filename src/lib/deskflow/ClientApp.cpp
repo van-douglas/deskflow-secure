@@ -16,6 +16,9 @@
 #include "common/PlatformInfo.h"
 #include "common/Settings.h"
 #include "deskflow/Computer.h"
+#ifdef Q_OS_LINUX
+#include "deskflow/linux/Desktop.h"
+#endif
 #include "deskflow/DisplayException.h"
 #include "deskflow/ipc/CoreIpc.h"
 #include "net/NetworkAddress.h"
@@ -112,6 +115,8 @@ deskflow::Computer *ClientApp::createComputer()
   );
 #elif defined(Q_OS_MACOS)
   return new deskflow::Computer(new OSXComputer(getEvents(), false, languageSync), getEvents());
+#elif defined(Q_OS_LINUX)
+  return new deskflow::Computer(deskflow::desktop::create(false, getEvents()), getEvents());
 #else
   if (deskflow::platform::isWayland()) {
 #if WINAPI_LIBEI

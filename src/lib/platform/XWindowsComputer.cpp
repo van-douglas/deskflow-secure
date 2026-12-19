@@ -139,10 +139,12 @@ XWindowsComputer::XWindowsComputer(const char *displayName, bool isPrimary, IEve
     m_powerManager.disableSleep();
   }
 
-  // initialize the clipboards
+#ifndef Q_OS_LINUX
+  // Linux selection ownership lives in the clipboard worker.
   for (ClipboardID id = 0; id < kClipboardEnd; ++id) {
     m_clipboard[id] = new XWindowsClipboard(m_display, m_window, id);
   }
+#endif
 
   // install event handlers
   m_events->addHandler(EventTypes::System, m_events->getSystemTarget(), [this](const auto &e) {

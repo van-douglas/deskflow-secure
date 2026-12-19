@@ -15,6 +15,9 @@
 #include "common/ExitCodes.h"
 #ifdef Q_OS_LINUX
 #include "common/LinuxNetwork.h"
+#include "common/LinuxNetworkPrivate.h"
+#include "deskflow/linux/Desktop.h"
+#include <QScopeGuard>
 #include "common/PlatformInfo.h"
 #include "common/Settings.h"
 #include "net/LinuxIdentity.h"
@@ -85,12 +88,17 @@ App *createApp(const CoreArgParser &parser, EventQueue &events, const QString &p
 int main(int argc, char **argv)
 {
 #ifdef Q_OS_LINUX
+  namespace desktop = deskflow::desktop;
+  auto role = desktop::Role::Core;
   // libportal uses GLib's shared session bus. Keep the registered connection
   // alive so libportal uses the same D-Bus peer when opening a session.
   g_autoptr(GDBusConnection) portalBus = nullptr;
   if (!deskflow::lan::metadataOnly(argc, argv)) {
+    role = desktop::prepare();
+    if (role == desktop::Role::Failure)
+      return s_exitFailed;
     std::function<void()> registerPortal;
-    if (deskflow::platform::isWayland() && !deskflow::platform::isSandboxed()) {
+    if (role == desktop::Role::Input && deskflow::platform::isWayland() && !deskflow::platform::isSandboxed()) {
       registerPortal = [&portalBus] {
         g_autoptr(GError) error = nullptr;
         portalBus = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, &error);
@@ -107,7 +115,8 @@ int main(int argc, char **argv)
           fprintf(stderr, "Could not register Deskflow with the desktop portal: %s\n", error->message);
       };
     }
-    if (!deskflow::lan::initialize(true, registerPortal)) {
+    if (!(role == desktop::Role::Core ? deskflow::lan::initialize(true)
+                                      : deskflow::lan::detail::confine(nullptr, registerPortal))) {
       fputs("Deskflow requires Linux network isolation (Landlock ABI 4 and seccomp).\n", stderr);
       return s_exitFailed;
     }
@@ -143,6 +152,19 @@ int main(int argc, char **argv)
     return s_exitSuccess;
   }
 
+#ifdef Q_OS_LINUX
+  if (role != desktop::Role::Core) {
+    parser.parse();
+    try {
+      return desktop::runWorker(role, parser.serverMode());
+    } catch (const std::exception &error) {
+      fprintf(stderr, "Deskflow desktop worker failed: %s\n", error.what());
+      return s_exitFailed;
+    }
+  }
+  const auto cleanupWorkers = qScopeGuard([] { desktop::finish(); });
+#endif
+
   // Before we check any more args we need to check for a duplicate process.
   // Create a shared memory segment with a unique key
   // This is to prevent a new instance from running if one is already running
@@ -167,6 +189,10 @@ int main(int argc, char **argv)
     QTextStream(stderr) << denied << '\n';
     return s_exitFailed;
   }
+  if (!desktop::restrictFiles(role)) {
+    fputs("Deskflow could not isolate core file access.\n", stderr);
+    return s_exitFailed;
+  }
   const auto identityError = deskflow::identity::start(parser.serverMode());
   if (!identityError.isEmpty()) {
     QTextStream(stderr) << identityError << '\n';
@@ -189,8 +215,18 @@ int main(int argc, char **argv)
   QObject::connect(
       ipcServer, &deskflow::core::ipc::IpcServer::stopProcessRequested, coreApp, &App::quit, Qt::DirectConnection
   );
-  ipcServer->listen();
+  if (!ipcServer->listen()) {
+    delete coreApp;
+    return s_exitFailed;
+  }
 
+#ifdef Q_OS_LINUX
+  if (!desktop::restrictCalls(role) || !desktop::start(parser.serverMode())) {
+    fputs("Deskflow desktop isolation failed. Check the input and clipboard workers.\n", stderr);
+    delete coreApp;
+    return s_exitFailed;
+  }
+#endif
   QThread coreThread;
   QObject::connect(&coreThread, &QThread::finished, &app, &QCoreApplication::quit);
   coreApp->run(coreThread);
@@ -201,7 +237,8 @@ int main(int argc, char **argv)
   QTimer policyTimer;
   bool revoked = false;
   QObject::connect(&policyTimer, &QTimer::timeout, &app, [&] {
-    const auto error = deskflow::identity::available()
+    const auto error = !desktop::healthy() ? QStringLiteral("A desktop worker stopped. Sharing disabled.")
+                       : deskflow::identity::available()
                            ? deskflow::lan::checkAccess(parser.serverMode(), hosts)
                            : QStringLiteral("Identity service disconnected or the certificate was replaced.");
     if (!error.isEmpty()) {

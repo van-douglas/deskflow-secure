@@ -7,6 +7,7 @@
  */
 
 #pragma once
+#include <QtGlobal>
 
 #include "deskflow/ClipboardTypes.h"
 #include "deskflow/IComputer.h"
@@ -127,6 +128,11 @@ public:
   Sets the sequence number to use in subsequent clipboard events.
   */
   virtual void setSequenceNumber(uint32_t) = 0;
+#ifdef Q_OS_LINUX
+  virtual void setDesktopPeers(const std::string &, size_t)
+  {
+  }
+#endif
 
   //! Determine the name of the app causing a secure input state
   /*!

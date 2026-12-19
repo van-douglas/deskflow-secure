@@ -39,6 +39,10 @@ public:
   SecureSocket &operator=(SecureSocket &&) = delete;
 
   // ISocket overrides
+  std::string verifiedPin() const override
+  {
+    return m_pin;
+  }
   const deskflow::PeerPermissions &peerPermissions() const override
   {
     return m_permissions;
@@ -99,6 +103,7 @@ private:
 
   std::unique_ptr<Ssl> m_ssl;
   QString m_endpoint;
+  std::string m_pin;
   deskflow::PeerPermissions m_permissions;
   std::atomic_bool m_secureReady{false};
   std::atomic_bool m_fatal{false};

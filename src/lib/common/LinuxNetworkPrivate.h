@@ -7,6 +7,7 @@
 #include <functional>
 
 namespace deskflow::lan::detail {
+inline constexpr auto brokerVariable = "DESKFLOW_BROKER_FD";
 
 struct Listener
 {

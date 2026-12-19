@@ -80,6 +80,7 @@ XWindowsClipboard::~XWindowsClipboard()
 {
   std::scoped_lock lock{m_mutex};
   clearReplies();
+  clearCache();
   clearConverters();
 }
 

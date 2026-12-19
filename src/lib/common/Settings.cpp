@@ -111,7 +111,16 @@ Settings::Settings(QObject *parent) : QObject(parent), m_settingsWatcher{new QFi
   const auto stateBase = !xdgStateHome.isEmpty()
                              ? xdgStateHome
                              : QStandardPaths::standardLocations(QStandardPaths::GenericStateLocation).at(0);
+#ifdef Q_OS_LINUX
+  // Keep the writable portal state separate from unrelated applications.
+  const auto stateFile = QStringLiteral("%1/%2.state").arg(stateDirectory(), kAppName);
+  const auto oldFile = QStringLiteral("%1/%2.state").arg(stateBase, kAppName);
+  if (!QFile::exists(stateFile) && QFile::exists(oldFile) && !QFileInfo(oldFile).isSymLink() &&
+      QDir().mkpath(stateDirectory()))
+    QFile::rename(oldFile, stateFile);
+#else
   const auto stateFile = QStringLiteral("%1/%2.state").arg(stateBase, kAppName);
+#endif
 
   m_stateSettings = new QSettings(stateFile, QSettings::IniFormat, this);
 
@@ -449,6 +458,13 @@ QString Settings::settingsFile()
 {
   return QFileInfo(instance()->m_settings->fileName()).absoluteFilePath();
 }
+
+#ifdef Q_OS_LINUX
+QString Settings::stateDirectory()
+{
+  return QDir(QStandardPaths::writableLocation(QStandardPaths::GenericStateLocation)).filePath(kAppName);
+}
+#endif
 
 QString Settings::settingsPath()
 {

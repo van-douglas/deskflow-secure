@@ -10,6 +10,9 @@
 
 #include "base/Log.h"
 #include "common/PlatformInfo.h"
+#ifdef Q_OS_LINUX
+#include "deskflow/linux/Desktop.h"
+#endif
 
 #if WINAPI_XWINDOWS
 #include <X11/XKBlib.h>
@@ -36,6 +39,10 @@ int AppUtilUnix::run()
 
 std::vector<std::string> AppUtilUnix::getKeyboardLayoutList()
 {
+#ifdef Q_OS_LINUX
+  if (deskflow::desktop::isolated())
+    return deskflow::desktop::layouts();
+#endif
   std::vector<std::string> layoutLangCodes;
 
 #if WINAPI_XWINDOWS
@@ -85,6 +92,10 @@ std::vector<std::string> AppUtilUnix::getKeyboardLayoutList()
 // TODO: read the layout for x and wayland via xkbcommon
 std::string AppUtilUnix::getCurrentLanguageCode()
 {
+#ifdef Q_OS_LINUX
+  if (deskflow::desktop::isolated())
+    return deskflow::desktop::language();
+#endif
   std::string result = "";
   if (deskflow::platform::isWayland())
     return result;

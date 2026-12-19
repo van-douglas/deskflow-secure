@@ -279,6 +279,14 @@ void Computer::resetOptions()
   m_computer->resetOptions();
 }
 
+#ifdef Q_OS_LINUX
+void Computer::setDesktopPeers(const std::string &pins, size_t clipboardLimit)
+{
+  if (m_computer)
+    m_computer->setDesktopPeers(pins, clipboardLimit);
+}
+#endif
+
 void Computer::setOptions(const OptionsList &options)
 {
   if (options.size() % 2 != 0) {

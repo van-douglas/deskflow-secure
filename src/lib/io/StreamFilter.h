@@ -35,6 +35,10 @@ public:
   // IStream overrides
   // These all just forward to the underlying stream except getEventTarget.
   // Override as necessary.  getEventTarget returns a pointer to this.
+  std::string verifiedPin() const override
+  {
+    return m_stream->verifiedPin();
+  }
   const deskflow::PeerPermissions &peerPermissions() const override
   {
     return m_stream->peerPermissions();

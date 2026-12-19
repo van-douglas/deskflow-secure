@@ -596,6 +596,7 @@ bool SecureSocket::verifyCertFingerprint(bool clients)
     if (!m_trust.current())
       return false;
 #endif
+    m_pin = fingerprint.toStdString();
     m_permissions = *permissions;
     LOG_INFO("authenticated peer using Ed25519 and X25519MLKEM768");
     return true;

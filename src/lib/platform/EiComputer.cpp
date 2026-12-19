@@ -511,6 +511,12 @@ bool EiComputer::setClipboard(ClipboardID id, const IClipboard *clipboard)
   return ok;
 }
 
+void EiComputer::claimPortalClipboard()
+{
+  if (m_portalRemoteDesktop)
+    m_portalRemoteDesktop->claimClipboard();
+}
+
 void EiComputer::checkClipboards()
 {
   // For portal-based input capture, clipboard changes come via portal events

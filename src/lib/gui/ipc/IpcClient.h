@@ -8,6 +8,10 @@
 
 #include <QObject>
 #include <QTimer>
+#ifdef Q_OS_LINUX
+#include "common/PrivateChannel.h"
+#include <QSocketNotifier>
+#endif
 
 class QLocalSocket;
 
@@ -29,6 +33,9 @@ class IpcClient : public QObject
 
 public:
   explicit IpcClient(QObject *parent, const QString &socketName, const QString &typeName);
+#ifdef Q_OS_LINUX
+  bool connectPrivate(local::Fd socket, pid_t pid);
+#endif
   void connectToServer(qint64 expectedPid = 0);
   void disconnectFromServer();
 
@@ -62,6 +69,10 @@ private:
   void handleConnectionSuccess();
   void failConnection();
 
+#ifdef Q_OS_LINUX
+  local::Channel m_channel;
+  QSocketNotifier *m_notifier = nullptr;
+#endif
   QLocalSocket *m_socket;
   State m_state{State::Unconnected};
   QString m_socketName;

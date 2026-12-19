@@ -48,7 +48,7 @@ cmake -S . -B build/gtk -G Ninja -DBUILD_GTK_GUI=ON -DCMAKE_BUILD_TYPE=Release -
 cmake --build build/gtk
 ```
 
-Both Linux interfaces use `pkg-config` to locate the network isolation and setup dependencies.
+Both Linux interfaces use `pkg-config` to locate the network isolation and setup dependencies. Linux builds with X11 support also need the XFixes development files (`libxfixes` on Arch, `libxfixes-dev` on Debian or `libXfixes-devel` on Fedora).
 
 | Distribution | Required packages |
 | --- | --- |
@@ -75,6 +75,12 @@ On Linux, `LinuxNetworkTests` exercises the kernel restrictions and broker on IP
 
 ```sh
 sh src/unittests/net/isolated-lan.sh build/gtk/src/unittests/net/SecureSocketTests
+```
+
+On Linux, `PrivateChannelTests` covers process identity, replay, descriptor handling, transfer seals and role-specific restrictions. Run the clipboard worker case separately with Bubblewrap and a build with libportal clipboard support. The test uses a temporary system grant and anonymous pipes. It needs no running compositor, real clipboard or administrator access.
+
+```sh
+sh src/unittests/net/isolated-desktop.sh build/gtk/src/unittests/net/PrivateChannelTests
 ```
 
 To exercise the exported firewall examples, run `sh src/unittests/net/isolated-firewall.sh`. It uses Bubblewrap, util-linux, iproute2, nftables and Python 3 to create two private network namespaces and a virtual Ethernet pair. It checks each end separately and leaves the host firewall unchanged.

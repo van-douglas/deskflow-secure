@@ -156,6 +156,58 @@ QByteArray PortalClipboard::decodeFormat(IClipboard::Format format, const QByteA
   return bytes;
 }
 
+#ifdef Q_OS_LINUX
+void PortalClipboard::claimOwnership(EiClipboard *, XdpSession *session)
+{
+  if (!transfer || !session)
+    return;
+  const int formats = transfer(Action::Formats, 0, -1);
+  QVarLengthArray<const char *, std::size(kSupportedMimes) + 1> types;
+  for (const auto &entry : kSupportedMimes)
+    if (formats & (1 << static_cast<int>(entry.format)))
+      types.append(entry.mime);
+  if (types.isEmpty())
+    return;
+  types.append(nullptr);
+  xdp_session_set_selection(session, types.data());
+}
+
+void PortalClipboard::serveSelectionTransfer(EiClipboard *, XdpSession *session, const char *mime, uint32_t serial)
+{
+  if (!session)
+    return;
+  bool success = false;
+  if (const auto *requested = findSupportedMime(mime); transfer && requested) {
+    const auto format = static_cast<int>(requested->format);
+    if (transfer(Action::Formats, 0, -1) & (1 << format)) {
+      const int fd = xdp_session_selection_write(session, serial);
+      success = fd >= 0 && transfer(Action::Export, format, fd);
+    }
+  }
+  xdp_session_selection_write_done(session, serial, success);
+}
+
+bool PortalClipboard::readSelectionIntoCache(
+    EiClipboard *, XdpSession *session, const char *const *mimeTypes, qint64 maxBytes
+)
+{
+  if (!transfer || !session || !transfer(Action::Clear, 0, -1) || !mimeTypes || maxBytes <= 0 ||
+      g_strv_contains(mimeTypes, "x-kde-passwordManagerHint") ||
+      g_strv_contains(mimeTypes, "application/x-kde-passwordManagerHint"))
+    return false;
+
+  int seen = 0;
+  for (const auto &entry : kSupportedMimes) {
+    const int format = static_cast<int>(entry.format);
+    if ((seen & (1 << format)) || !g_strv_contains(mimeTypes, entry.mime))
+      continue;
+    const int fd = xdp_session_selection_read(session, entry.mime);
+    if (fd >= 0 && transfer(Action::Import, format, fd))
+      seen |= 1 << format;
+  }
+  return transfer(Action::Commit, 0, -1);
+}
+#else
 QByteArray PortalClipboard::readSelectionBytes(XdpSession *session, const char *mime, qint64 maxBytes)
 {
   const int fd = xdp_session_selection_read(session, mime);
@@ -337,4 +389,5 @@ bool PortalClipboard::readSelectionIntoCache(
   return true;
 }
 
+#endif
 } // namespace deskflow

@@ -9,6 +9,10 @@
 #include <QHash>
 #include <QObject>
 #include <QSet>
+#ifdef Q_OS_LINUX
+#include "common/PrivateChannel.h"
+#include <QSocketNotifier>
+#endif
 
 class QLocalServer;
 class QLocalSocket;
@@ -24,7 +28,7 @@ public:
   explicit IpcServer(QObject *parent, const QString &serverName, const QString &typeName);
   ~IpcServer() override;
 
-  void listen();
+  bool listen();
   void broadcastCommand(const QString &command, const QString &args = "");
 
 Q_SIGNALS:
@@ -52,6 +56,10 @@ private:
 
 #ifdef Q_OS_WIN
   bool m_privileged = false;
+#endif
+#ifdef Q_OS_LINUX
+  local::Channel m_channel;
+  QSocketNotifier *m_notifier = nullptr;
 #endif
   QLocalServer *m_server;
   QHash<QLocalSocket *, QTimer *> m_clients;

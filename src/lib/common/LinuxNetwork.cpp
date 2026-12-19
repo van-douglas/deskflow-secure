@@ -3,6 +3,7 @@
 
 #include "LinuxNetwork.h"
 #include "LinuxNetworkPrivate.h"
+#include "PrivateChannel.h"
 
 #include <QProcess>
 #include <QScopeGuard>
@@ -26,7 +27,7 @@ namespace deskflow::lan {
 namespace {
 
 std::optional<Policy> rules;
-constexpr auto brokerVariable = "DESKFLOW_BROKER_FD";
+using detail::brokerVariable;
 int channel = -1;
 bool confined = false;
 
@@ -436,20 +437,26 @@ bool active()
   return confined;
 }
 
-void configureCore(QProcess &process)
+void configureCore(QProcess &process, int control)
 {
   const int broker = channel;
-  if (broker >= 0) {
-    auto env = QProcessEnvironment::systemEnvironment();
+  auto env = QProcessEnvironment::systemEnvironment();
+  env.remove(brokerVariable);
+  env.remove(local::controlVariable);
+  if (broker >= 0)
     env.insert(brokerVariable, QString::number(broker));
-    process.setProcessEnvironment(env);
-  }
-  process.setChildProcessModifier([broker] {
+  if (control >= 0)
+    env.insert(local::controlVariable, QString::number(control));
+  process.setProcessEnvironment(env);
+  process.setChildProcessModifier([broker, control, parent = getpid()] {
+    if (control >= 0 && fcntl(control, F_SETFD, 0) != 0)
+      _exit(1);
     if (broker >= 0 && fcntl(broker, F_SETFD, 0) != 0)
       _exit(1);
     // the core process becomes orphaned when the gui process exits abruptly (e.g. with kill -9),
     // so ensure the os also kills the core when that happens to the gui.
-    prctl(PR_SET_PDEATHSIG, SIGTERM);
+    if (prctl(PR_SET_PDEATHSIG, SIGTERM) || getppid() != parent)
+      _exit(1);
   });
 }
 

@@ -1094,6 +1094,23 @@ void Server::sendOptions(BaseClientProxy *client) const
   client->setOptions(optionsList);
 }
 
+void Server::updateDesktopAccess()
+{
+#ifdef Q_OS_LINUX
+  std::string pins;
+  for (const auto &[name, peer] : m_clients) {
+    if (peer != m_primaryClient && peer->getStream())
+      pins += peer->getStream()->verifiedPin();
+  }
+  for (auto &clipboard : m_clipboards) {
+    clipboard.m_clipboard.clear();
+    clipboard.deadline = {};
+  }
+  if (m_computer)
+    m_computer->setDesktopPeers(pins, getMaximumClipboardSizeBytes());
+#endif
+}
+
 void Server::processOptions()
 {
   const Config::ScreenOptions *options = m_config->getOptions("");
@@ -1145,6 +1162,7 @@ void Server::processOptions()
   }
   m_relativeMoves = newRelativeMoves;
   m_protocol = Settings::networkProtocol();
+  updateDesktopAccess();
 }
 
 void Server::handleShapeChanged(BaseClientProxy *client)
@@ -1922,6 +1940,7 @@ bool Server::addClient(BaseClientProxy *client)
   // add to list
   m_clientSet.insert(client);
   m_clients.try_emplace(name, client);
+  updateDesktopAccess();
 
   // initialize client data
   int32_t x;
@@ -1952,6 +1971,7 @@ bool Server::removeClient(BaseClientProxy *client)
   // remove from list
   m_clients.erase(getName(client));
   m_clientSet.erase(i);
+  updateDesktopAccess();
 
   return true;
 }

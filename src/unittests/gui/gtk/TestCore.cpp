@@ -16,7 +16,8 @@ int main(int argc, char **argv)
   Log log;
   deskflow::core::ipc::CoreIpcServer server(nullptr);
   QObject::connect(&server, &deskflow::core::ipc::IpcServer::stopProcessRequested, &app, &QCoreApplication::quit);
-  server.listen();
+  if (!server.listen())
+    return 1;
   const bool sharing = app.arguments().value(1) == "server";
   if (!sharing && QFile::exists(QDir::temp().filePath("client-retry"))) {
     server.broadcastCommand("connectionState", "Connecting");

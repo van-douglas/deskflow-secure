@@ -168,6 +168,10 @@ void Client::refuseConnection(deskflow::core::ConnectionRefusal reason, const ch
 void Client::handshakeComplete()
 {
   m_ready = true;
+#ifdef Q_OS_LINUX
+  if (m_stream)
+    m_computer->setDesktopPeers(m_stream->verifiedPin(), getMaximumClipboardReceiveSizeBytes());
+#endif
   m_computer->enable();
   if (m_relativeMouseMoves && !m_hasRelativeRestorePosition) {
     saveRelativeRestorePosition();
@@ -329,6 +333,10 @@ void Client::resetOptions()
   m_relativeMouseMoves = false;
   m_hasRelativeRestorePosition = false;
   m_enableClipboard = false;
+#ifdef Q_OS_LINUX
+  if (m_ready && m_stream)
+    m_computer->setDesktopPeers(m_stream->verifiedPin(), 0);
+#endif
   m_computer->resetOptions();
 }
 
@@ -362,6 +370,10 @@ void Client::setOptions(const OptionsList &options)
   }
 
   m_computer->setOptions(allowed);
+#ifdef Q_OS_LINUX
+  if (m_ready && m_stream)
+    m_computer->setDesktopPeers(m_stream->verifiedPin(), getMaximumClipboardReceiveSizeBytes());
+#endif
 }
 
 void Client::saveRelativeRestorePosition()
@@ -561,6 +573,10 @@ void Client::cleanupTimer()
 
 void Client::cleanupStream()
 {
+#ifdef Q_OS_LINUX
+  if (m_computer && m_stream)
+    m_computer->setDesktopPeers({}, 0);
+#endif
   delete m_stream;
   m_stream = nullptr;
 }

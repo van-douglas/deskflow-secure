@@ -34,8 +34,34 @@ IpcServer::~IpcServer()
   }
 }
 
-void IpcServer::listen()
+bool IpcServer::listen()
 {
+#ifdef Q_OS_LINUX
+  if (m_serverName == ipcSecurity::endpoint(kCoreIpcName)) {
+    // A standalone core has no GUI and never opens a named control socket.
+    if (!qEnvironmentVariableIsSet(local::controlVariable))
+      return true;
+    bool ok;
+    const int fd = qEnvironmentVariableIntValue(local::controlVariable, &ok);
+    qunsetenv(local::controlVariable);
+    local::Packet hello;
+    if (!ok || fd < 3 || !m_channel.attach(local::Fd(fd), getppid()) || !m_channel.receive(hello, 5000) ||
+        hello.type != 1 || hello.data != QStringLiteral("hello=%1+%2").arg(kVersion, kVersionGitSha).toUtf8() ||
+        !m_channel.send(1, hello.data))
+      return false;
+    m_notifier = new QSocketNotifier(fd, QSocketNotifier::Read, this);
+    connect(m_notifier, &QSocketNotifier::activated, this, [this] {
+      m_notifier->setEnabled(false);
+      local::Packet command;
+      if (m_channel.receive(command, 0) && command.type == 1 && command.data == "stop")
+        m_channel.send(1, "bye");
+      else
+        m_channel.stop();
+      Q_EMIT stopProcessRequested();
+    });
+    return true;
+  }
+#endif
   auto options = QLocalServer::UserAccessOption;
 #ifdef Q_OS_WIN
   m_privileged = m_serverName == kDaemonIpcName || ipcSecurity::privilegedProcess();
@@ -49,7 +75,9 @@ void IpcServer::listen()
   connect(m_server, &QLocalServer::newConnection, this, &IpcServer::handleNewConnection);
   if (!m_server->listen(m_serverName)) {
     LOG_ERR("%s ipc server failed to listen: %s", m_typeName.constData(), qPrintable(m_server->errorString()));
+    return false;
   }
+  return true;
 }
 
 void IpcServer::handleNewConnection()
@@ -163,6 +191,15 @@ void IpcServer::broadcastCommand(const QString &command, const QString &args)
   if (!ipcSecurity::validFrame(message.toUtf8())) {
     return;
   }
+#ifdef Q_OS_LINUX
+  if (m_serverName == ipcSecurity::endpoint(kCoreIpcName)) {
+    if (m_notifier && m_notifier->isEnabled() && !m_channel.send(1, message.toUtf8())) {
+      m_notifier->setEnabled(false);
+      Q_EMIT stopProcessRequested();
+    }
+    return;
+  }
+#endif
   if (m_ready.isEmpty()) {
     if (m_pendingMessages.size() >= ipcSecurity::kMaxQueuedBytes / ipcSecurity::kMaxFrameBytes) {
       m_pendingMessages.removeFirst();

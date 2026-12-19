@@ -4,8 +4,13 @@
 #include "Desktop.h"
 #include "Protocol.h"
 #include "common/LinuxNetworkPrivate.h"
+#include "common/PlatformInfo.h"
+#include <QCoreApplication>
+#include <QThread>
 #include <algorithm>
+#include <exception>
 #include <fcntl.h>
+#include <memory>
 #include <sys/prctl.h>
 #include <sys/wait.h>
 #include <signal.h>
@@ -168,7 +173,32 @@ int runWorker(Role role, bool primary)
   if (input && (!restrictFiles(role) || !restrictCalls(role)))
     return 1;
   prctl(PR_SET_NAME, input ? "deskflow-input" : "deskflow-clip");
-  return (input ? inputWorker(primary, link) : clipboardWorker(primary, link)) ? 0 : 1;
+  if (!input)
+    return clipboardWorker(primary, link) ? 0 : 1;
+  if (!platform::isWayland())
+    return inputWorker(primary, link) ? 0 : 1;
+
+  // Qt can own the default GLib context. Keep it dispatching libportal
+  // callbacks while Deskflow waits on the separate libei event queue.
+  bool ok = false;
+  std::exception_ptr failure;
+  std::unique_ptr<QThread> events(QThread::create([&] {
+    try {
+      ok = inputWorker(primary, link);
+    } catch (...) {
+      failure = std::current_exception();
+    }
+  }));
+  QObject::connect(
+      events.get(), &QThread::finished, QCoreApplication::instance(), &QCoreApplication::quit, Qt::QueuedConnection
+  );
+  events->start();
+  QCoreApplication::exec();
+  link.requests.stop();
+  events->wait();
+  if (failure)
+    std::rethrow_exception(failure);
+  return ok ? 0 : 1;
 }
 
 void finish()

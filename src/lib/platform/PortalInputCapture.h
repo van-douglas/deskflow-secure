@@ -17,8 +17,10 @@
 #include <libportal/inputcapture.h>
 #include <libportal/portal.h>
 
+#include <atomic>
 #include <cstdint>
 #include <map>
+#include <mutex>
 #include <utility>
 #include <vector>
 
@@ -34,6 +36,7 @@ public:
 
   // Get the clipboard for the specified ID
   EiClipboard *getClipboard(ClipboardID id) const;
+  void layoutChanged();
   void enable();
   void disable();
   void release();
@@ -145,6 +148,7 @@ private:
   ) const;
   std::pair<int, int> mapPortalActivationToComputerPosition(guint barrierId, double rawX, double rawY) const;
   std::pair<double, double> mapPortalReleasePosition(double x, double y) const;
+  void clearBarriers();
   void addBarrier(guint id, BarrierSide side, gint zoneX, gint zoneY, guint zoneWidth, guint zoneHeight);
 
   EiComputer *m_computer = nullptr;
@@ -164,11 +168,18 @@ private:
       {Signal::SelectionTransfer, 0},
   };
 
+  std::mutex m_layoutMutex;
+  guint m_layoutSource = 0;
+  std::uint32_t m_barrierSides = 0;
+  bool m_settingBarriers = false;
+  bool m_refreshBarriers = false;
   bool m_enabled = false;
-  bool m_isActive = false;
-  std::uint32_t m_activationId = 0;
+  std::atomic_bool m_isActive{false};
+  std::atomic_uint32_t m_activationId{0};
 
   std::vector<XdpInputCapturePointerBarrier *> m_barriers;
+  // The input thread maps releases while the portal updates the layout.
+  std::mutex m_barrierMutex;
   std::vector<BarrierInfo> m_barrierInfo;
 
   EiClipboard *m_clipboard = nullptr;

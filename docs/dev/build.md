@@ -83,6 +83,12 @@ On Linux, `PrivateChannelTests` covers process identity, replay, descriptor hand
 sh src/unittests/net/isolated-desktop.sh build/gtk/src/unittests/net/PrivateChannelTests
 ```
 
+With Wayland support enabled, test the input worker against a private D-Bus portal. The fixture requires Bubblewrap, D-Bus tools, Python 3 with dbus-python and PyGObject. It delivers the layout after the portal reports its zones, checks right-edge activation, disables capture, then enables the bottom edge. It also verifies rejection of an invalid direction. It uses a synthetic activation and needs no running compositor.
+
+```sh
+sh src/unittests/net/isolated-wayland.sh build/gtk/src/unittests/net/PrivateChannelTests
+```
+
 To exercise the exported firewall examples, run `sh src/unittests/net/isolated-firewall.sh`. It uses Bubblewrap, util-linux, iproute2, nftables and Python 3 to create two private network namespaces and a virtual Ethernet pair. It checks each end separately and leaves the host firewall unchanged.
 
 The GTK tests use a temporary pairing store. The service test covers administrator grants, prompt-free reductions, concurrent revocation, stale approvals and unsafe pairing files. To exercise the actual policy writer and its authorization requests without touching the host, use the following optional test on Linux. It runs with a mock Polkit authority, private bus, virtual interface and temporary `/etc`. It requires Bubblewrap, iproute2, D-Bus tools, `gdbus`, `getfacl`, Python with dbus-python and PyGObject, and a kernel supporting dummy interfaces in user namespaces.

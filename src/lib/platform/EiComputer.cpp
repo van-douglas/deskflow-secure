@@ -213,14 +213,15 @@ void EiComputer::getCursorPos(int32_t &x, int32_t &y) const
 
 void EiComputer::reconfigure(uint32_t activeSides)
 {
-  const static auto sidesText = sidesMaskToString(activeSides);
+  const auto sidesText = sidesMaskToString(activeSides);
   LOG_DEBUG("active sides: %s (0x%02x)", sidesText.c_str(), activeSides);
-  m_activeSides = activeSides;
+  if (m_activeSides.exchange(activeSides) != activeSides && m_portalInputCapture)
+    m_portalInputCapture->layoutChanged();
 }
 
 std::uint32_t EiComputer::activeSides()
 {
-  return m_activeSides;
+  return m_activeSides.load();
 }
 
 void EiComputer::warpCursor(int32_t x, int32_t y)

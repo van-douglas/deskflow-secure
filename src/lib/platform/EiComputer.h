@@ -15,6 +15,7 @@
 #endif
 #include "platform/XDGPowerManager.h"
 
+#include <atomic>
 #include <bitset>
 #include <climits>
 #include <libei.h>
@@ -179,7 +180,7 @@ private:
   // Chosen empirically on one machine in 2026-06; not derived from any protocol constant.
   static constexpr double s_idleEmulationTimeout = 4.0;
 
-  std::uint32_t m_activeSides = 0;
+  std::atomic_uint32_t m_activeSides{0};
   std::uint32_t m_x = 0;
   std::uint32_t m_y = 0;
   std::uint32_t m_w = 0;

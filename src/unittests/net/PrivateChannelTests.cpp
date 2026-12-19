@@ -1,10 +1,13 @@
 // SPDX-FileCopyrightText: (C) 2026 Deskflow Developers
 // SPDX-License-Identifier: GPL-2.0-only WITH LicenseRef-OpenSSL-Exception
 
+#include "arch/Arch.h"
+#include "base/DirectionTypes.h"
+#include "base/EventTypes.h"
+#include "base/Log.h"
 #include "common/LinuxNetworkPrivate.h"
 #include "deskflow/linux/Desktop.h"
 #include "deskflow/linux/Protocol.h"
-#include "base/EventTypes.h"
 #include <QScopeGuard>
 #include <QStandardPaths>
 #include <QTemporaryFile>
@@ -253,6 +256,38 @@ private Q_SLOTS:
     QVERIFY(Message(Op::KeyDown).send(core.requests));
     QVERIFY(!reply.read(core.requests, 500));
   }
+  void waylandWorker()
+  {
+    using namespace desktop;
+    using enum DirectionMask;
+    if (!isolated())
+      QSKIP("Run with isolated-wayland.sh and a Wayland build");
+    auto &worker = input();
+    const auto configure = [&](DirectionMask side) {
+      return worker.call(Message(Op::Reconfigure, {int(side)})).op == Op::Reconfigure;
+    };
+    // Let the portal finish reporting zones before sending any layout.
+    QTRY_VERIFY_WITH_TIMEOUT(QFile::exists("/tmp/connected"), 3000);
+    QVERIFY(worker.call(Message(Op::Peers, {}, QByteArray(64, '0'))).op == Op::Peers);
+    QVERIFY(configure(RightMask));
+    QTRY_VERIFY_WITH_TIMEOUT(QFile::exists("/tmp/right"), 3000);
+    local::Packet activation;
+    QVERIFY(worker.events.receive(activation, 2000));
+    QCOMPARE(activation.type, static_cast<uint32_t>(EventTypes::PrimaryComputerMotionOnPrimary));
+    QVERIFY(configure(NoDirMask));
+    QTRY_VERIFY_WITH_TIMEOUT(QFile::exists("/tmp/disabled"), 3000);
+    QVERIFY(configure(BottomMask));
+    QTRY_VERIFY_WITH_TIMEOUT(QFile::exists("/tmp/bottom"), 3000);
+    QVERIFY(healthy());
+    // Bit zero is not a direction. The worker must close the channel.
+    QVERIFY(Message(Op::Reconfigure, {1}).send(worker.requests));
+    QTRY_VERIFY_WITH_TIMEOUT(!healthy(), 2000);
+    int status = 0;
+    QCOMPARE(waitpid(worker.pid, &status, 0), worker.pid);
+    worker.pid = -1;
+    QVERIFY(WIFEXITED(status));
+    QCOMPARE(WEXITSTATUS(status), 0);
+  }
   void sandbox()
   {
     using desktop::Role;
@@ -271,5 +306,28 @@ private Q_SLOTS:
     }
   }
 };
-QTEST_GUILESS_MAIN(PrivateChannelTests)
+int main(int argc, char **argv)
+{
+  using namespace desktop;
+  // Match the core's startup order. Fork before Qt creates a dispatcher.
+  const bool wayland = qEnvironmentVariableIsSet("DESKFLOW_TEST_ISOLATED_WAYLAND");
+  const auto role = wayland ? prepare() : Role::Core;
+  if (role == Role::Failure || (role != Role::Core && !lan::detail::confine()))
+    return 1;
+  QCoreApplication app(argc, argv);
+  if (role != Role::Core) {
+    Arch arch;
+    arch.init();
+    Log log;
+    return runWorker(role, true);
+  }
+  const auto cleanup = qScopeGuard([&] {
+    if (wayland)
+      finish();
+  });
+  if (wayland && !start(true))
+    return 1;
+  PrivateChannelTests tests;
+  return QTest::qExec(&tests, argc, argv);
+}
 #include "PrivateChannelTests.moc"

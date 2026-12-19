@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-2.0-only WITH LicenseRef-OpenSSL-Exception
 
 #include "Protocol.h"
+#include "base/DirectionTypes.h"
 #include "base/EventQueue.h"
 #include "common/PlatformInfo.h"
 #include "common/Settings.h"
@@ -168,11 +169,14 @@ struct Controller
     case Sides:
       out[0] = device.activeSides();
       break;
-    case Reconfigure:
-      if (a & ~15)
+    case Reconfigure: {
+      using enum DirectionMask;
+      constexpr int sides = int(LeftMask) | int(RightMask) | int(TopMask) | int(BottomMask);
+      if (a & ~sides)
         return false;
       device.reconfigure(a);
       break;
+    }
     case Warp:
       if (primary && access.pointer())
         device.warpCursor(a, b);

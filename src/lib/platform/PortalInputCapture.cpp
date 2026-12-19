@@ -187,14 +187,40 @@ PortalInputCapture::PortalInputCapture(EiComputer *computer, IEventQueue *events
   g_idle_add(captureCallback, this);
 }
 
+void PortalInputCapture::layoutChanged()
+{
+  // Layout arrives on the input thread, independently of the portal's
+  // initial zones. Rebuild on the same GLib context as the portal callbacks.
+  std::scoped_lock lock(m_layoutMutex);
+  if (m_layoutSource)
+    return;
+  m_layoutSource = g_idle_add(
+      [](gpointer data) -> gboolean {
+        auto *self = static_cast<PortalInputCapture *>(data);
+        std::scoped_lock lock(self->m_layoutMutex);
+        self->m_layoutSource = 0;
+        if (self->m_signals.at(Signal::ZonesChanged) && self->m_barrierSides != self->m_computer->activeSides())
+          self->handleZonesChanged(self->m_session, nullptr);
+        return G_SOURCE_REMOVE;
+      },
+      this
+  );
+}
+
 PortalInputCapture::~PortalInputCapture()
 {
+  {
+    std::scoped_lock lock(m_layoutMutex);
+    if (m_layoutSource)
+      g_source_remove(m_layoutSource);
+  }
   if (g_main_loop_is_running(m_glibMainLoop))
     g_main_loop_quit(m_glibMainLoop);
 
   if (m_glibThread) {
     m_glibThread->cancel();
     m_glibThread->wait();
+    delete m_glibThread;
     m_glibThread = nullptr;
 
     g_main_loop_unref(m_glibMainLoop);
@@ -202,24 +228,12 @@ PortalInputCapture::~PortalInputCapture()
   }
 
   if (m_session) {
-    using enum Signal;
-    XdpSession *parentSession = xdp_input_capture_session_get_session(m_session);
-    if (m_signals.at(SessionClosed) != 0)
-      g_signal_handler_disconnect(parentSession, m_signals.at(SessionClosed));
-    g_signal_handler_disconnect(m_session, m_signals.at(Disabled));
-    g_signal_handler_disconnect(m_session, m_signals.at(Activated));
-    g_signal_handler_disconnect(m_session, m_signals.at(Deactivated));
-    g_signal_handler_disconnect(m_session, m_signals.at(ZonesChanged));
-#ifdef HAVE_LIBPORTAL_CLIPBOARD
-    g_signal_handler_disconnect(parentSession, m_signals.at(SelectionTransfer));
-#endif
+    g_signal_handlers_disconnect_by_data(xdp_input_capture_session_get_session(m_session), this);
+    g_signal_handlers_disconnect_by_data(m_session, this);
     g_object_unref(m_session);
   }
 
-  for (auto b : m_barriers) {
-    g_object_unref(b);
-  }
-  m_barriers.clear();
+  clearBarriers();
   g_object_unref(m_portal);
 
   delete m_clipboard;
@@ -403,6 +417,7 @@ void PortalInputCapture::handleSetPointerBarriers(const GObject *, GAsyncResult 
           LOG_WARN("failed to apply barrier %d (%d/%d-%d/%d)", id, x1, y1, x2, y2);
           g_object_unref(*elem);
           m_barriers.erase(elem);
+          std::scoped_lock lock(m_barrierMutex);
           std::erase_if(m_barrierInfo, [id](const auto &info) { return info.id == id; });
           break;
         }
@@ -411,7 +426,17 @@ void PortalInputCapture::handleSetPointerBarriers(const GObject *, GAsyncResult 
     }
   }
   g_list_free_full(failed_list, g_object_unref);
-
+  m_settingBarriers = false;
+  if (m_refreshBarriers || m_barrierSides != m_computer->activeSides()) {
+    handleZonesChanged(m_session, nullptr);
+    return;
+  }
+  if (error || m_barriers.empty()) {
+    LOG_ERR("could not set input capture barriers: %s", error ? error->message : "all barriers rejected");
+    std::scoped_lock lock(m_barrierMutex);
+    clearBarriers();
+    return;
+  }
   enable();
 }
 
@@ -518,6 +543,14 @@ std::pair<double, double> PortalInputCapture::mapPortalReleasePosition(double x,
   }
 
   return {mappedX, mappedY};
+}
+
+void PortalInputCapture::clearBarriers()
+{
+  for (auto b : m_barriers)
+    g_object_unref(b);
+  m_barriers.clear();
+  m_barrierInfo.clear();
 }
 
 void PortalInputCapture::addBarrier(
@@ -642,7 +675,7 @@ gboolean PortalInputCapture::initSession()
 
 void PortalInputCapture::enable()
 {
-  if (!m_enabled) {
+  if (!m_enabled && !m_settingBarriers && !m_barriers.empty() && m_computer->activeSides()) {
     LOG_DEBUG("enabling the portal input capture session");
     xdp_input_capture_session_enable(m_session);
     m_enabled = true;
@@ -655,24 +688,28 @@ void PortalInputCapture::disable()
     LOG_DEBUG("disabling the portal input capture session");
     xdp_input_capture_session_disable(m_session);
     m_enabled = false;
+    m_isActive = false;
   }
 }
 
 void PortalInputCapture::release()
 {
-  LOG_DEBUG("releasing input capture session, id=%d", m_activationId);
-  xdp_input_capture_session_release(m_session, m_activationId);
-  m_isActive = false;
+  if (!m_isActive.exchange(false))
+    return;
+  const auto id = m_activationId.load();
+  LOG_DEBUG("releasing input capture session, id=%u", id);
+  xdp_input_capture_session_release(m_session, id);
 }
 
 void PortalInputCapture::release(double x, double y)
 {
+  if (!m_isActive.exchange(false))
+    return;
+  const auto id = m_activationId.load();
+  std::scoped_lock lock(m_barrierMutex);
   const auto [mappedX, mappedY] = mapPortalReleasePosition(x, y);
-  LOG_DEBUG(
-      "releasing input capture session, id=%d x=%.1f y=%.1f mapped=%.1f,%.1f", m_activationId, x, y, mappedX, mappedY
-  );
-  xdp_input_capture_session_release_at(m_session, m_activationId, mappedX, mappedY);
-  m_isActive = false;
+  LOG_DEBUG("releasing input capture session, id=%u x=%.1f y=%.1f mapped=%.1f,%.1f", id, x, y, mappedX, mappedY);
+  xdp_input_capture_session_release_at(m_session, id, mappedX, mappedY);
 }
 
 void PortalInputCapture::handleDisabled(const XdpInputCaptureSession *, const GVariant *)
@@ -704,7 +741,9 @@ void PortalInputCapture::handleActivated(
     const XdpInputCaptureSession *, const std::uint32_t activationId, GVariant *options
 )
 {
-  LOG_DEBUG("portal cb activated, id=%d", activationId);
+  LOG_DEBUG("portal cb activated, id=%u", activationId);
+  m_activationId = activationId;
+  m_isActive = true;
 
   if (options) {
     gdouble x;
@@ -737,8 +776,6 @@ void PortalInputCapture::handleActivated(
   } else {
     LOG_WARN("activation has no options");
   }
-  m_activationId = activationId;
-  m_isActive = true;
 
 #ifdef HAVE_LIBPORTAL_CLIPBOARD
   if (m_session) {
@@ -776,12 +813,21 @@ void PortalInputCapture::handleDeactivated(
 
 void PortalInputCapture::handleZonesChanged(XdpInputCaptureSession *session, const GVariant *)
 {
-  for (auto b : m_barriers)
-    g_object_unref(b);
-  m_barriers.clear();
-  m_barrierInfo.clear();
+  // Finish the outstanding request against its own set of barrier IDs.
+  if (m_settingBarriers) {
+    m_refreshBarriers = true;
+    return;
+  }
+  m_refreshBarriers = false;
+  std::scoped_lock lock(m_barrierMutex);
+  clearBarriers();
 
   const auto activeSides = m_computer->activeSides();
+  m_barrierSides = activeSides;
+  if (!activeSides) {
+    disable();
+    return;
+  }
   using enum DirectionMask;
 
   auto zones = xdp_input_capture_session_get_zones(session);
@@ -855,6 +901,9 @@ void PortalInputCapture::handleZonesChanged(XdpInputCaptureSession *session, con
   }
 
   if (list != nullptr) {
+    // Replacing the barriers disables capture until the request completes.
+    m_enabled = false;
+    m_settingBarriers = true;
     xdp_input_capture_session_set_pointer_barriers(
         m_session, list,
         nullptr, // cancellable
@@ -864,6 +913,7 @@ void PortalInputCapture::handleZonesChanged(XdpInputCaptureSession *session, con
         this
     );
   } else {
+    disable();
     LOG_WARN("no input capture pointer barriers found");
   }
 }

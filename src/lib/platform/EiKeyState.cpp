@@ -57,6 +57,7 @@ void EiKeyState::initDefaultKeymap()
   m_xkbState = xkb_state_new(m_xkbKeymap);
   m_physicalKeys.reset();
   m_reportedModifiers = m_shortcutModifiers = m_freshModifiers = 0;
+  m_workspaceShortcut = false;
 }
 
 void EiKeyState::init(int fd, size_t len)
@@ -94,6 +95,7 @@ void EiKeyState::init(int fd, size_t len)
   m_xkbState = xkb_state_new(m_xkbKeymap);
   m_physicalKeys.reset();
   m_reportedModifiers = m_shortcutModifiers = m_freshModifiers = 0;
+  m_workspaceShortcut = false;
 }
 
 EiKeyState::~EiKeyState()
@@ -160,17 +162,39 @@ void EiKeyState::sendCapturedKey(void *target, KeyButton button, KeyID key, bool
   m_freshModifiers &= mask;
   if (pressed) {
     const auto modifier = modifierForKey(key);
-    if (!modifier)
+    if (!modifier) {
       consumeShortcutModifiers(mask);
-    else if (!repeat)
+      constexpr auto locks = KeyModifierCapsLock | KeyModifierNumLock | KeyModifierScrollLock;
+      constexpr auto workspaceModifiers = KeyModifierControl | KeyModifierAlt;
+      m_workspaceShortcut = (key == kKeyLeft || key == kKeyRight) && m_capturedKeys.size() == 3 &&
+                            (mask & ~locks) == workspaceModifiers && !(m_reportedModifiers & workspaceModifiers);
+    } else if (!repeat) {
+      m_workspaceShortcut = false;
       m_freshModifiers |= modifier & mask;
+    }
   }
   onKey(button, pressed, mask);
   sendKeyEvent(target, pressed, repeat, key, mask, 1, button);
+
+  // Some GNOME captures send no modifier reports at all. Keep both
+  // modifiers for repeated arrows. Once the arrow and one modifier are
+  // up, a lost final release would affect even the client's own keyboard.
+  if (!pressed && m_workspaceShortcut && m_capturedKeys.size() == 1) {
+    m_workspaceShortcut = false;
+    const auto [remaining, id] = *m_capturedKeys.begin();
+    const auto modifier = modifierForKey(id);
+    std::uint32_t mouseButton = 0;
+    if ((modifier == KeyModifierControl || modifier == KeyModifierAlt) && !(m_reportedModifiers & modifier) &&
+        !(m_computer && m_computer->isAnyMouseButtonDown(mouseButton))) {
+      updateXkbState(remaining, false);
+      sendCapturedKey(target, remaining, id, false);
+    }
+  }
 }
 
 bool EiKeyState::consumeShortcutModifiers(KeyModifierMask mask)
 {
+  m_workspaceShortcut = false;
   // A partial report between the modifier press and the first letter must
   // not turn Ctrl+C into plain C. Reconcile only modifiers used in a chord
   // and independently confirmed by the compositor.
@@ -189,6 +213,7 @@ void EiKeyState::endCapture(void *target)
   const auto keys = std::exchange(m_capturedKeys, {});
   m_physicalKeys.reset();
   m_reportedModifiers = m_shortcutModifiers = m_freshModifiers = 0;
+  m_workspaceShortcut = false;
   clearStaleModifiers();
   const auto mask = pollActiveModifiers();
   for (const auto &[button, key] : keys) {
@@ -461,6 +486,9 @@ void EiKeyState::updateCaptureModifiers(
   m_freshModifiers &= m_reportedModifiers;
   const auto released = m_shortcutModifiers & ~m_reportedModifiers;
   if (released) {
+    // A report can release both modifiers at once. Only this loop should
+    // remove keys while it walks the captured buttons.
+    m_workspaceShortcut = false;
     for (auto it = m_capturedKeys.begin(); it != m_capturedKeys.end();) {
       const auto [button, key] = *it++;
       if (modifierForKey(key) & released) {

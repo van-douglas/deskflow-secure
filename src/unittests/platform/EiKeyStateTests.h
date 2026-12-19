@@ -22,6 +22,9 @@ private Q_SLOTS:
   void ctrlHeldAcrossEmptyModifierReport();
   void workspaceSwitchMissingModifierRelease_data();
   void workspaceSwitchMissingModifierRelease();
+  void workspaceSwitchWithoutReports_data();
+  void workspaceSwitchWithoutReports();
+  void workspaceSwitchPreservesOtherShortcuts();
   void capturedClipboardNeedsFreshModifiers();
   void captureInterruptedWithKeysDown();
 #ifdef HAVE_LIBEIS

@@ -69,6 +69,7 @@ private:
   KeyModifierMask m_reportedModifiers = 0;
   KeyModifierMask m_shortcutModifiers = 0;
   KeyModifierMask m_freshModifiers = 0;
+  bool m_workspaceShortcut = false;
 };
 
 } // namespace deskflow

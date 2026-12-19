@@ -358,6 +358,107 @@ void EiKeyStateTests::workspaceSwitchMissingModifierRelease()
   QVERIFY(!server.hasHeldKeys());
 }
 
+void EiKeyStateTests::workspaceSwitchWithoutReports_data()
+{
+  QTest::addColumn<bool>("lostAlt");
+  QTest::addColumn<bool>("arrowFirst");
+  QTest::newRow("lost Alt") << true << true;
+  QTest::newRow("lost Ctrl") << false << true;
+  QTest::newRow("lost Alt, arrow last") << true << false;
+  QTest::newRow("lost Ctrl, arrow last") << false << false;
+}
+
+void EiKeyStateTests::workspaceSwitchWithoutReports()
+{
+  QFETCH(bool, lostAlt);
+  QFETCH(bool, arrowFirst);
+  TestAppUtil appUtil;
+  EventQueue queue;
+  RecordedKeys server(queue);
+  constexpr KeyButton alt = 64;
+  constexpr KeyButton right = 114;
+  constexpr KeyButton left = 113;
+  constexpr KeyButton rightCtrl = 105;
+  auto relay = [&](KeyButton button, KeyID id, bool pressed) {
+    server.updateXkbState(button, pressed);
+    server.sendCapturedKey(nullptr, button, id, pressed);
+  };
+
+  // GNOME can send a stream of key events without any modifier reports.
+  relay(LeftCtrlKeycode, kKeyControl_L, true);
+  relay(alt, kKeyAlt_L, true);
+  relay(right, kKeyRight, true);
+  relay(right, kKeyRight, false);
+  relay(left, kKeyLeft, true);
+  QCOMPARE(server.keys.size(), 5u);
+  QCOMPARE(server.keys.back().mask, KeyModifierControl | KeyModifierAlt);
+  if (arrowFirst)
+    relay(left, kKeyLeft, false);
+  if (lostAlt)
+    relay(LeftCtrlKeycode, kKeyControl_L, false);
+  else
+    relay(alt, kKeyAlt_L, false);
+  if (!arrowFirst) {
+    QCOMPARE(server.keys.size(), 6u);
+    relay(left, kKeyLeft, false);
+  }
+  QVERIFY(!server.hasHeldKeys());
+  QCOMPARE(server.pollActiveModifiers(), 0u);
+  QCOMPARE(server.keys.size(), 8u);
+  QCOMPARE(server.keys.back().button, lostAlt ? alt : LeftCtrlKeycode);
+  QVERIFY(!server.keys.back().pressed);
+
+  // Even a late release during a new shortcut must not clear the other Ctrl.
+  relay(rightCtrl, kKeyControl_R, true);
+  if (lostAlt)
+    relay(alt, kKeyAlt_L, false);
+  else
+    relay(LeftCtrlKeycode, kKeyControl_L, false);
+  relay(AKeycode, 'a', true);
+  QCOMPARE(server.keys.size(), 10u);
+  QCOMPARE(server.keys.back().mask, KeyModifierControl);
+  relay(AKeycode, 'a', false);
+  relay(rightCtrl, kKeyControl_R, false);
+  QVERIFY(!server.hasHeldKeys());
+}
+
+void EiKeyStateTests::workspaceSwitchPreservesOtherShortcuts()
+{
+  TestAppUtil appUtil;
+  EventQueue queue;
+  RecordedKeys server(queue);
+  constexpr KeyButton alt = 64;
+  constexpr KeyButton right = 114;
+  auto relay = [&](KeyButton button, KeyID id, bool pressed) {
+    server.updateXkbState(button, pressed);
+    server.sendCapturedKey(nullptr, button, id, pressed);
+  };
+
+  // Ctrl+Right and Ctrl+Alt+letter must leave deliberately held Ctrl alone.
+  relay(LeftCtrlKeycode, kKeyControl_L, true);
+  relay(right, kKeyRight, true);
+  relay(right, kKeyRight, false);
+  QCOMPARE(server.pollActiveModifiers(), KeyModifierControl);
+  relay(alt, kKeyAlt_L, true);
+  relay(AKeycode, 'a', true);
+  relay(AKeycode, 'a', false);
+  relay(alt, kKeyAlt_L, false);
+  QCOMPARE(server.pollActiveModifiers(), KeyModifierControl);
+  relay(LeftCtrlKeycode, kKeyControl_L, false);
+
+  // A single compositor report can account for both releases.
+  server.updateCaptureModifiers(0, 0, 0, 0);
+  relay(LeftCtrlKeycode, kKeyControl_L, true);
+  relay(alt, kKeyAlt_L, true);
+  server.updateCaptureModifiers(XkbControl | (1u << 3), 0, 0, 0);
+  relay(right, kKeyRight, true);
+  relay(right, kKeyRight, false);
+  server.updateCaptureModifiers(0, 0, 0, 0);
+  QVERIFY(!server.hasHeldKeys());
+  QCOMPARE(server.pollActiveModifiers(), 0u);
+  QCOMPARE(server.keys.size(), 14u);
+}
+
 void EiKeyStateTests::capturedClipboardNeedsFreshModifiers()
 {
   TestAppUtil appUtil;

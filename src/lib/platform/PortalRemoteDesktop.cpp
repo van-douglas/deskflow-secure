@@ -10,9 +10,9 @@
 
 #include "base/Log.h"
 #include "base/SensitiveData.h"
-#include <cstring>
 #include "base/TMethodJob.h"
 #include "common/Settings.h"
+#include <cstring>
 
 #ifdef HAVE_LIBPORTAL_CLIPBOARD
 #include "platform/PortalClipboard.h"
@@ -139,7 +139,8 @@ void PortalRemoteDesktop::handleSessionStarted(GObject *object, GAsyncResult *re
   }
 
   // Socket ownership is transferred to the EiComputer
-  m_events->addEvent(Event(EventTypes::EIConnected, m_computer->getEventTarget(), EiComputer::EiConnectInfo::alloc(fd))
+  m_events->addEvent(
+      Event(EventTypes::EIConnected, m_computer->getEventTarget(), EiComputer::EiConnectInfo::alloc(fd))
   );
 }
 
@@ -171,13 +172,11 @@ void PortalRemoteDesktop::handleInitSession(GObject *object, GAsyncResult *res)
 
 #ifdef HAVE_LIBPORTAL_CLIPBOARD
   if (m_computer->clipboardAllowed()) {
-    xdp_session_request_clipboard(session);
+    PortalClipboard::requestAccess(session);
     m_selectionTransferSignalId =
         g_signal_connect(G_OBJECT(session), "selection-transfer", G_CALLBACK(selectionTransferCallback), this);
-#ifndef Q_OS_LINUX
     m_selectionOwnerChangedSignalId =
         g_signal_connect(G_OBJECT(session), "selection-owner-changed", G_CALLBACK(selectionOwnerChangedCallback), this);
-#endif
   }
 #endif
 
@@ -242,12 +241,12 @@ bool PortalRemoteDesktop::sendClipboard() const
 void PortalRemoteDesktop::claimClipboard() const
 {
 #ifdef HAVE_LIBPORTAL_CLIPBOARD
-  if (!m_session) {
-    LOG_DEBUG("portal remote desktop clipboard claim deferred, no session yet");
+  if (!m_session || xdp_session_get_session_state(m_session) != XDP_SESSION_ACTIVE) {
+    LOG_WARN("Clipboard item unavailable. Finish approving the remote desktop session and send the item again.");
     return;
   }
   if (!xdp_session_is_clipboard_enabled(m_session)) {
-    LOG_DEBUG("portal remote desktop clipboard not enabled on session, cannot claim");
+    LOG_WARN("Clipboard item blocked. The remote desktop session has no clipboard permission.");
     return;
   }
   PortalClipboard::claimOwnership(m_computer->getClipboardCache(), m_session);
@@ -268,6 +267,14 @@ void PortalRemoteDesktop::handleSelectionTransfer(XdpSession *session, const cha
 void PortalRemoteDesktop::handleSelectionOwnerChanged(XdpSession *session, char **mimeTypes, gboolean isOwner) const
 {
 #ifdef HAVE_LIBPORTAL_CLIPBOARD
+#ifdef Q_OS_LINUX
+  // A session notification is not a send gesture. Never import a local
+  // selection here, even if its formats match those of a received item.
+  (void)session;
+  (void)mimeTypes;
+  if (isOwner)
+    LOG_INFO("The desktop portal confirmed Deskflow owns the clipboard");
+#else
   if (isOwner) {
     LOG_DEBUG("portal remote desktop selection owner changed, we own it, ignoring");
     return;
@@ -276,6 +283,7 @@ void PortalRemoteDesktop::handleSelectionOwnerChanged(XdpSession *session, char 
   const qint64 maxBytes = static_cast<qint64>(m_computer->maximumClipboardSize()) * 1024;
   if (PortalClipboard::readSelectionIntoCache(m_computer->getClipboardCache(), session, mimeTypes, maxBytes))
     m_computer->sendClipboardEvent(EventTypes::ClipboardGrabbed, kClipboardClipboard);
+#endif
 #else
   (void)session;
   (void)mimeTypes;

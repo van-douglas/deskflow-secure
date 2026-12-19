@@ -115,6 +115,87 @@ private Q_SLOTS:
   }
 
 #ifdef Q_OS_LINUX
+  void renewDesktopPermissions()
+  {
+    if (!m_app)
+      QSKIP("No GTK display");
+    const auto session = qgetenv("XDG_SESSION_TYPE");
+    const auto cleanup = qScopeGuard([&] {
+      if (session.isNull())
+        qunsetenv("XDG_SESSION_TYPE");
+      else
+        qputenv("XDG_SESSION_TYPE", session);
+      Settings::setValue(Settings::Server::EnableClipboard, false);
+      Settings::setValue(Settings::Server::XdpRestoreToken, {});
+      Settings::setValue(Settings::Client::XdpRestoreToken, {});
+    });
+    qputenv("XDG_SESSION_TYPE", "wayland");
+    Settings::setValue(Settings::Core::CoreMode, Settings::Client);
+    Settings::setValue(Settings::Server::EnableClipboard, true);
+    Settings::setValue(Settings::Client::XdpRestoreToken, "test-client");
+    Settings::setValue(Settings::Server::XdpRestoreToken, "test-server");
+    Window window(GTK_APPLICATION(m_app));
+    auto *root = ADW_APPLICATION_WINDOW(gtk_application_get_active_window(GTK_APPLICATION(m_app)));
+    for (bool save : {false, true}) {
+      g_action_group_activate_action(G_ACTION_GROUP(m_app), "preferences", nullptr);
+      auto *dialog = GTK_WIDGET(adw_application_window_get_visible_dialog(root));
+      auto *retry = find(dialog, ADW_TYPE_SWITCH_ROW, "Ask for desktop permissions again");
+      QVERIFY(retry && !active(retry));
+      adw_switch_row_set_active(ADW_SWITCH_ROW(retry), true);
+      QVERIFY(clickButton(dialog, save ? "Save" : "Cancel"));
+      QVERIFY(waitUntil([&] { return !adw_application_window_get_visible_dialog(root); }));
+      QCOMPARE(Settings::value(Settings::Client::XdpRestoreToken).toString(), save ? "" : "test-client");
+      QCOMPARE(Settings::value(Settings::Server::XdpRestoreToken).toString(), "test-server");
+      QVERIFY(Settings::value(Settings::Server::EnableClipboard).toBool());
+    }
+    window.quit();
+    QVERIFY(waitUntil([&] { return !gtk_application_get_windows(GTK_APPLICATION(m_app)); }));
+  }
+
+  void keyboardCheck()
+  {
+    if (!m_app)
+      QSKIP("No GTK display");
+    Window window(GTK_APPLICATION(m_app));
+    auto *root = ADW_APPLICATION_WINDOW(gtk_application_get_active_window(GTK_APPLICATION(m_app)));
+    g_action_group_activate_action(G_ACTION_GROUP(m_app), "keyboard-check", nullptr);
+    auto *dialog = adw_application_window_get_visible_dialog(root);
+    QVERIFY(dialog);
+    auto *view = GTK_WIDGET(dialog);
+    g_autoptr(GListModel) controllers = gtk_widget_observe_controllers(view);
+    bool tested = false;
+    for (guint i = 0; i < g_list_model_get_n_items(controllers); ++i) {
+      g_autoptr(GObject) controller = G_OBJECT(g_list_model_get_item(controllers, i));
+      if (!GTK_IS_EVENT_CONTROLLER_KEY(controller) ||
+          gtk_event_controller_get_propagation_phase(GTK_EVENT_CONTROLLER(controller)) != GTK_PHASE_CAPTURE)
+        continue;
+      auto press = [&](guint key, guint mask) {
+        gboolean handled = false;
+        g_signal_emit_by_name(controller, "key-pressed", key, 0u, mask, &handled);
+        return handled;
+      };
+      if (!press(GDK_KEY_v, 0))
+        continue;
+      QVERIFY(find(view, GTK_TYPE_LABEL, "V without Ctrl"));
+      QVERIFY(press(GDK_KEY_Control_R, 0));
+      QVERIFY(find(view, GTK_TYPE_LABEL, "Right Ctrl pressed"));
+      QVERIFY(press(GDK_KEY_A, GDK_CONTROL_MASK | GDK_LOCK_MASK));
+      QVERIFY(find(view, GTK_TYPE_LABEL, "Ctrl+A"));
+      QVERIFY(press(GDK_KEY_v, GDK_CONTROL_MASK | GDK_ALT_MASK));
+      QVERIFY(find(view, GTK_TYPE_LABEL, "Ctrl+Alt+V"));
+      g_signal_emit_by_name(controller, "key-released", GDK_KEY_Control_R, 0u, 0u);
+      QVERIFY(find(view, GTK_TYPE_LABEL, "Right Ctrl released"));
+      QVERIFY(!press(GDK_KEY_b, 0));
+      QVERIFY(find(view, GTK_TYPE_LABEL, "Ctrl+Alt+V"));
+      tested = true;
+      break;
+    }
+    QVERIFY(tested);
+    adw_dialog_force_close(dialog);
+    window.quit();
+    QVERIFY(waitUntil([&] { return !gtk_application_get_windows(GTK_APPLICATION(m_app)); }));
+  }
+
   void firewallExport()
   {
     using deskflow::lan::Policy;

@@ -8,6 +8,7 @@
 #include "NetworkSetup.h"
 #include "common/ClipboardShortcut.h"
 #include "common/LinuxNetwork.h"
+#include "common/PlatformInfo.h"
 #endif
 #include "gui/TlsUtility.h"
 
@@ -98,6 +99,21 @@ void Window::preferences()
                             "Copying again cancels the send."
                           : "Use this computer’s keyboard to send back to the server."
   );
+  if (!server() && platform::isWayland()) {
+    auto *retry = toggle(sharing, "Ask for desktop permissions again", false);
+    setSubtitle(
+        retry, "Save to forget this client’s previous desktop approval. In the next Remote Desktop prompt, "
+               "allow remote interaction and clipboard access."
+    );
+    depend(clipboard, retry);
+    writes.append([=] {
+      if (active(clipboard) && active(retry)) {
+        // The input worker can have saved a new token since Preferences opened.
+        Settings::save(false);
+        Settings::setValue(Client::XdpRestoreToken, QVariant());
+      }
+    });
+  }
   row(general, "process-stop-symbolic", "Emergency stop",
       "Ctrl+Alt+Shift+Esc stops sharing. You can also use Stop in the main window.");
 #endif

@@ -117,7 +117,13 @@ TransferState ClipboardChunk::assemble(
     state.active = true;
 
     if (isOversize()) {
-      LOG_WARN("not receiving clipboard data, exceeds limit, size: %zu, limit: %zu", state.expectedSize, maxDataSize);
+      if (!maxDataSize)
+        LOG_WARN(
+            "Clipboard item blocked. Check clipboard sharing in Preferences and the permission in Identity and "
+            "Pairings on both computers."
+        );
+      else
+        LOG_WARN("Clipboard item exceeds the receive size limit");
       return Oversize;
     }
 

@@ -4,6 +4,7 @@
 #include "Desktop.h"
 #include "Protocol.h"
 #include "base/EventTypes.h"
+#include "base/Log.h"
 #include "base/SensitiveData.h"
 #include "common/PlatformInfo.h"
 #include "common/Settings.h"
@@ -15,6 +16,7 @@
 #include <poll.h>
 #include <signal.h>
 #include <sys/stat.h>
+#include <utility>
 #ifdef HAVE_LIBPORTAL_CLIPBOARD
 #include "platform/PortalClipboard.h"
 #include <QImageReader>
@@ -40,6 +42,7 @@ struct Selections
   bool importing = false;
   bool active = false;
   bool offering = false;
+  bool supplied = false;
   QDeadlineTimer valid;
   QDeadlineTimer transferTimeout;
 
@@ -214,6 +217,7 @@ struct Selections
       return true;
     valid.setRemainingTime(60000);
     offering = IClipboard::copy(target, &temp, now);
+    supplied = false;
     reply.args[0] = offering;
     reply.args[1] = reply.args[0] && displayFd < 0;
     return true;
@@ -317,6 +321,10 @@ struct Selections
     case Op::Export:
       if (limit && !valid.hasExpired())
         result = pipeTransfer(msg.right.get(), format, false, limit);
+      // Clipboard managers can request an item before a user pastes it.
+      // Report the first completed write only, never individual pastes.
+      if (result && !std::exchange(supplied, true))
+        LOG_INFO("Supplied the clipboard item to the desktop portal");
       break;
     case Op::Commit:
       if (importing)

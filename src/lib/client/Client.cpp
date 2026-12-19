@@ -363,9 +363,16 @@ void Client::setOptions(const OptionsList &options)
     auto &value = allowed[i + 1];
     if (id == kOptionClipboardSharing) {
       m_enableClipboard = value && m_stream && m_stream->peerPermissions().clipboard;
+      if (value && !m_enableClipboard)
+        LOG_INFO("Clipboard access for this server is off. Review Allow clipboard in Identity and Pairings.");
 #ifdef Q_OS_LINUX
-      if (deskflow::desktop::isolated())
-        m_enableClipboard = m_enableClipboard && deskflow::desktop::clipboardLimit() > 0;
+      if (value && deskflow::desktop::isolated() && !deskflow::desktop::clipboardLimit()) {
+        m_enableClipboard = false;
+        LOG_INFO(
+            "Clipboard sharing is off on this client. Check Send and receive individual items and the size limit "
+            "in Preferences."
+        );
+      }
 #endif
       value = m_enableClipboard;
     } else if (id == kOptionClipboardSharingSize) {

@@ -4,12 +4,13 @@
 #include "Desktop.h"
 #include "Protocol.h"
 #include "base/IEventQueue.h"
+#include "base/Log.h"
 #include "base/SensitiveData.h"
 #include "deskflow/Clipboard.h"
 #include "deskflow/IPlatformComputer.h"
 #include <QScopeGuard>
-#include <poll.h>
 #include <cstring>
+#include <poll.h>
 #include <thread>
 
 namespace deskflow::desktop {
@@ -261,16 +262,23 @@ public:
   }
   bool setClipboard(ClipboardID id, const IClipboard *contents) override
   {
-    if (!m_limit || id >= kClipboardEnd)
+    if (!m_limit || id >= kClipboardEnd) {
+      if (contents)
+        LOG_WARN("Clipboard item blocked by the local desktop permissions");
       return false;
+    }
     Message message(contents ? Op::SetSelection : Op::Grab, {id});
     if (contents) {
       auto data = IClipboard::marshall(contents);
       const auto wipe = qScopeGuard([&] { wipeString(data); });
-      if (data.size() > static_cast<size_t>(m_limit) || !(message.right = seal(data)))
+      if (data.size() > static_cast<size_t>(m_limit) || !(message.right = seal(data))) {
+        LOG_WARN("Could not prepare the clipboard item for the clipboard worker");
         return false;
+      }
     }
     const auto reply = selection().call(std::move(message));
+    if (contents && !reply.args[0])
+      LOG_WARN("The clipboard worker rejected the received item");
     if (reply.args[1])
       invoke(Op::Claim);
     return reply.args[0];

@@ -267,7 +267,10 @@ void PortalInputCapture::handleSessionClosed(XdpSession *session)
 bool PortalInputCapture::armClipboard()
 {
 #if defined(HAVE_LIBPORTAL_CLIPBOARD) && defined(Q_OS_LINUX)
-  return m_computer->clipboardAllowed() && !m_isActive && m_pendingSend.arm();
+  if (!m_computer->clipboardAllowed() || m_isActive || !m_pendingSend.arm())
+    return false;
+  LOG_INFO("Clipboard send authorized. Move to the client within 10 seconds.");
+  return true;
 #else
   return false;
 #endif
@@ -702,7 +705,7 @@ gboolean PortalInputCapture::initSession()
     }
     m_session = session;
     if (m_computer->clipboardAllowed())
-      xdp_session_request_clipboard(xdp_input_capture_session_get_session(session));
+      PortalClipboard::requestAccess(xdp_input_capture_session_get_session(session));
     xdp_input_capture_session_set_session_persistence(session, XDP_INPUT_CAPTURE_SESSION_PERSISTENCE_PERSISTENT);
     if (auto sessionToken = Settings::value(Settings::Server::XdpRestoreToken).toByteArray(); !sessionToken.isEmpty()) {
       xdp_input_capture_session_set_restore_token(session, sessionToken.constData());

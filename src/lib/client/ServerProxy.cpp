@@ -542,7 +542,8 @@ void ServerProxy::setClipboard()
     size_t size = ClipboardChunk::getExpectedSize(m_clipboardChunkState);
     LOG_DEBUG("receiving clipboard %d size=%zu", id, size);
   } else if (r == TransferState::Finished) {
-    LOG_DEBUG("received clipboard %d size=%zu", id, m_clipboardDataCached.size());
+    // Network assembly alone says nothing about the desktop accepting the offer.
+    LOG_INFO("Received a clipboard item from the server");
 
     // forward
     Clipboard clipboard;
@@ -550,8 +551,6 @@ void ServerProxy::setClipboard()
     m_client->setClipboard(id, &clipboard);
     deskflow::wipeString(m_clipboardDataCached);
     m_clipboardDataCached.shrink_to_fit();
-
-    LOG_INFO("clipboard was updated");
   } else if (r == TransferState::Error) {
     requestDisconnect("invalid clipboard data from server");
   }

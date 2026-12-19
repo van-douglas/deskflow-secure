@@ -20,6 +20,51 @@ using core::ProcessState;
 using gui::CoreProcess;
 using gui::NetworkMonitor;
 
+#ifdef Q_OS_LINUX
+static void checkKeyboard(GtkWidget *parent)
+{
+  Form form("Keyboard Check", nullptr, 460, 360);
+  auto *test = group(
+      form.body, "Test one keyboard at a time",
+      "Press Ctrl+A or Ctrl+V, then release all keys. Try the local keyboard and the shared keyboard. "
+      "This dialog shows what GTK receives without pasting or logging keys."
+  );
+  auto *control = row(test, "input-keyboard-symbolic", "Last Ctrl event", "Waiting for Ctrl");
+  auto *chord = row(test, "preferences-desktop-keyboard-shortcuts-symbolic", "Last shortcut", "Waiting for A or V");
+  auto *keys = gtk_event_controller_key_new();
+  gtk_event_controller_set_propagation_phase(keys, GTK_PHASE_CAPTURE);
+  on<guint, guint, GdkModifierType>(
+      keys, "key-pressed", [control, chord](guint key, guint, GdkModifierType state) -> gboolean {
+        if (key == GDK_KEY_Control_L || key == GDK_KEY_Control_R) {
+          setSubtitle(control, key == GDK_KEY_Control_L ? "Left Ctrl pressed" : "Right Ctrl pressed");
+          return true;
+        }
+        key = gdk_keyval_to_lower(key);
+        if (key != GDK_KEY_a && key != GDK_KEY_v)
+          return false;
+        QStringList parts;
+        if (state & GDK_CONTROL_MASK)
+          parts << "Ctrl";
+        if (state & GDK_ALT_MASK)
+          parts << "Alt";
+        if (state & GDK_SHIFT_MASK)
+          parts << "Shift";
+        if (state & (GDK_SUPER_MASK | GDK_META_MASK | GDK_HYPER_MASK))
+          parts << "Super";
+        parts << (key == GDK_KEY_a ? "A" : "V");
+        setSubtitle(chord, parts.join('+') + (state & GDK_CONTROL_MASK ? "" : " without Ctrl"));
+        return true;
+      }
+  );
+  on<guint, guint, GdkModifierType>(keys, "key-released", [control](guint key, guint, GdkModifierType) {
+    if (key == GDK_KEY_Control_L || key == GDK_KEY_Control_R)
+      setSubtitle(control, key == GDK_KEY_Control_L ? "Left Ctrl released" : "Right Ctrl released");
+  });
+  gtk_widget_add_controller(GTK_WIDGET(form.dialog), keys);
+  adw_dialog_present(form.dialog, parent);
+}
+#endif
+
 bool validName(const QString &name)
 {
   static const QRegularExpression valid(R"(\A[A-Za-z0-9](?:[A-Za-z0-9_.-]{0,253}[A-Za-z0-9])?\z)");
@@ -212,6 +257,7 @@ void Window::buildMenu(AdwHeaderBar *header)
   };
 #ifdef Q_OS_LINUX
   add("network-setup", "Network Setup", nullptr, [this] { setupNetwork(); });
+  add("keyboard-check", "Keyboard Check", nullptr, [this] { checkKeyboard(m_window); });
 #endif
   add("preferences", "Preferences", "<Primary>comma", [this] { preferences(); });
   add("log", "View Log", "<Primary>l", [this] { showLog(); });

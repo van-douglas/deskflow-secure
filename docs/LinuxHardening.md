@@ -125,6 +125,24 @@ An X11 server with the pointer at home can send to a sole eligible client. With 
 
 [Wayland clipboard access](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Clipboard.html) requires compatible portals on both desktops. InputCapture requires version 2 for clipboard support and allows access only during capture. If the portal declines or lacks clipboard access, input can still work. Deskflow does not fall back to polling or force another clipboard permission prompt.
 
+### Diagnose a missing paste on GNOME
+
+Send a harmless word. Within one minute, use the **Paste** menu in a plain text editor on the client. If the old item appears, open **View Log** on the client.
+
+| What the client reports | What to check |
+| --- | --- |
+| Clipboard item blocked, or a zero limit on an older build | Check **Send and receive individual items**, a positive size limit and **Allow clipboard** for the intended pairing on both computers. |
+| Received a clipboard item from the server | The network transfer completed. Older builds say “clipboard was updated” at this point, before checking desktop ownership. |
+| No clipboard permission or a pending desktop session | Finish the GNOME **Remote Desktop** prompt. Check **Allow Remote Interaction** and **Allow Clipboard Access** if you intend to grant them. Send a new item after approval. |
+| Requesting clipboard ownership | Deskflow asked the portal to publish the item. Look for an ownership confirmation or a warning. |
+| Supplied the clipboard item to the desktop portal | Deskflow completed a write. A clipboard manager can request the item before the editor does. Try a fresh item in another editor. |
+
+At startup Deskflow waits up to two seconds for the portal to process the clipboard request before starting the desktop session. The portal still has to grant clipboard access. This permission controls local publication. The receiving core can already have received the item over the authenticated connection. To prevent sending to a peer, remove its clipboard permission on the sending computer.
+
+To review a remembered GNOME decision, select **Preferences → Clipboard → Ask for desktop permissions again** on the Wayland client and save. This forgets the client's saved session token for the next connection. Pairings and administrator permissions stay unchanged.
+
+If **Ctrl+V** types a letter, open **Keyboard Check** in the client's main menu. Try **Ctrl+A** and **Ctrl+V** with the laptop keyboard, then with the shared keyboard. Compare the last Ctrl event and the modifiers GTK received with the letter. The check only runs while the dialog has focus. It does not read the clipboard or log keyboard events.
+
 ### Stop sharing
 
 Use **Stop** in the main window or **Ctrl+Alt+Shift+Esc** on either computer. Global shortcuts depend on the desktop, its permissions and key conflicts. Verify the shortcut before relying on it. The main window remains available if a binding fails.

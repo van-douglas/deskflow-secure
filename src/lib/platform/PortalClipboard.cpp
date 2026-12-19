@@ -9,7 +9,9 @@
 #include "base/Log.h"
 #include "platform/EiClipboard.h"
 
+#include <condition_variable>
 #include <cstring>
+#include <memory>
 #include <poll.h>
 #include <unistd.h>
 
@@ -20,6 +22,7 @@
 #include <QImage>
 #include <QList>
 #include <QPair>
+#include <QScopeGuard>
 #include <QSet>
 #include <QVarLengthArray>
 #include <QtEndian>
@@ -156,6 +159,78 @@ QByteArray PortalClipboard::decodeFormat(IClipboard::Format format, const QByteA
   return bytes;
 }
 
+void PortalClipboard::requestAccess(XdpSession *session)
+{
+#ifdef Q_OS_LINUX
+  // libportal 0.11 sends RequestClipboard without waiting for a reply.
+  // The portal dispatches methods concurrently, so Start can reach GNOME
+  // first and the consent dialog then lacks its clipboard switch.
+  g_autoptr(GDBusConnection) bus = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, nullptr);
+  if (!bus) {
+    LOG_WARN("Cannot request clipboard permission without a session bus");
+    return;
+  }
+  struct Request
+  {
+    std::mutex mutex;
+    std::condition_variable reply;
+    guint32 serial = 0;
+    GDBusMessageType result = G_DBUS_MESSAGE_TYPE_INVALID;
+  };
+  using Pending = std::shared_ptr<Request>;
+  auto pending = std::make_shared<Request>();
+  // Only the input worker starts a session. Ask for a reply to its one
+  // outgoing request without reading session handles or message bodies.
+  // GDBus runs filters on its I/O thread and can release them asynchronously.
+  const auto filter = g_dbus_connection_add_filter(
+      bus,
+      [](GDBusConnection *, GDBusMessage *message, gboolean incoming, gpointer data) -> GDBusMessage * {
+        auto &request = **static_cast<Pending *>(data);
+        const auto type = g_dbus_message_get_message_type(message);
+        if (!incoming && type == G_DBUS_MESSAGE_TYPE_METHOD_CALL &&
+            g_strcmp0(g_dbus_message_get_destination(message), "org.freedesktop.portal.Desktop") == 0 &&
+            g_strcmp0(g_dbus_message_get_path(message), "/org/freedesktop/portal/desktop") == 0 &&
+            g_strcmp0(g_dbus_message_get_interface(message), "org.freedesktop.portal.Clipboard") == 0 &&
+            g_strcmp0(g_dbus_message_get_member(message), "RequestClipboard") == 0) {
+          std::scoped_lock lock(request.mutex);
+          if (request.serial)
+            return message;
+          request.serial = g_dbus_message_get_serial(message);
+          const auto flags = g_dbus_message_get_flags(message);
+          if (flags & G_DBUS_MESSAGE_FLAGS_NO_REPLY_EXPECTED) {
+            if (auto *copy = g_dbus_message_copy(message, nullptr)) {
+              g_dbus_message_set_flags(copy, GDBusMessageFlags(flags & ~G_DBUS_MESSAGE_FLAGS_NO_REPLY_EXPECTED));
+              g_object_unref(message);
+              return copy;
+            }
+          }
+        } else if (incoming && (type == G_DBUS_MESSAGE_TYPE_METHOD_RETURN || type == G_DBUS_MESSAGE_TYPE_ERROR)) {
+          std::scoped_lock lock(request.mutex);
+          if (request.serial && g_dbus_message_get_reply_serial(message) == request.serial) {
+            request.result = type;
+            request.reply.notify_one();
+          }
+        }
+        return message;
+      },
+      new Pending(pending), [](gpointer data) { delete static_cast<Pending *>(data); }
+  );
+  const auto remove = qScopeGuard([&] { g_dbus_connection_remove_filter(bus, filter); });
+  xdp_session_request_clipboard(session);
+  // This only orders session setup. The portal grant returned by Start
+  // remains mandatory, even after a successful RequestClipboard reply.
+  std::unique_lock lock(pending->mutex);
+  if (!pending->reply.wait_for(lock, std::chrono::seconds(2), [&] {
+        return pending->result != G_DBUS_MESSAGE_TYPE_INVALID;
+      }))
+    LOG_WARN("Timed out waiting for the desktop to process the clipboard request");
+  else if (pending->result == G_DBUS_MESSAGE_TYPE_ERROR)
+    LOG_WARN("The desktop portal rejected the clipboard request");
+#else
+  xdp_session_request_clipboard(session);
+#endif
+}
+
 #ifdef Q_OS_LINUX
 namespace {
 const PortalClipboard::SupportedMime *shareableType(const char *const *types)
@@ -214,13 +289,24 @@ bool PortalClipboard::sendPending(XdpSession *session, PendingSend &send)
   // A change during the pipe read must also invalidate the authorization.
   // The clipboard worker publishes a sealed snapshot only on Commit.
   const int fd = xdp_session_selection_read(session, offer.type->mime);
-  if (fd < 0 || !transfer(Action::Import, static_cast<int>(offer.type->format), fd))
-    return false;
-  if (!send.current(offer)) {
-    transfer(Action::Clear, 0, -1);
+  if (fd < 0) {
+    LOG_WARN("Clipboard send failed. The desktop portal did not allow a read.");
     return false;
   }
-  return transfer(Action::Commit, 0, -1);
+  if (!transfer(Action::Import, static_cast<int>(offer.type->format), fd)) {
+    LOG_WARN("Clipboard send failed. The clipboard worker could not import the item.");
+    return false;
+  }
+  if (!send.current(offer)) {
+    transfer(Action::Clear, 0, -1);
+    LOG_WARN("Clipboard send canceled because the selection or permissions changed");
+    return false;
+  }
+  if (!transfer(Action::Commit, 0, -1)) {
+    LOG_WARN("Clipboard send failed. The clipboard worker could not release the item.");
+    return false;
+  }
+  return true;
 }
 
 void PortalClipboard::claimOwnership(EiClipboard *, XdpSession *session)
@@ -232,9 +318,12 @@ void PortalClipboard::claimOwnership(EiClipboard *, XdpSession *session)
   for (const auto &entry : kSupportedMimes)
     if (formats & (1 << static_cast<int>(entry.format)))
       types.append(entry.mime);
-  if (types.isEmpty())
+  if (types.isEmpty()) {
+    LOG_WARN("Clipboard item expired or unavailable before the desktop could offer it");
     return;
+  }
   types.append(nullptr);
+  LOG_INFO("Requesting clipboard ownership from the desktop portal");
   xdp_session_set_selection(session, types.data());
 }
 
@@ -251,6 +340,8 @@ void PortalClipboard::serveSelectionTransfer(EiClipboard *, XdpSession *session,
     }
   }
   xdp_session_selection_write_done(session, serial, success);
+  if (!success)
+    LOG_WARN("Could not supply the requested clipboard item. Send a fresh item and paste within one minute.");
 }
 
 bool PortalClipboard::readSelectionIntoCache(

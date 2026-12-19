@@ -181,6 +181,7 @@ private Q_SLOTS:
     auto child = fork();
     QVERIFY(child >= 0);
     if (!child) {
+      Log log;
       rpc.local = local::Fd();
       events.local = local::Fd();
       bridge.local = local::Fd();

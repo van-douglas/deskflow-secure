@@ -36,6 +36,9 @@ public:
   };
   static inline int (*transfer)(Action, int, int) = nullptr;
 #endif
+  /// Finish requesting clipboard integration before the portal starts the session.
+  static void requestAccess(XdpSession *session);
+
   struct SupportedMime
   {
     const char *mime;

@@ -72,13 +72,20 @@ class Portal(Shortcuts):
         handle = f"{DESKTOP}/session/{sender[1:].replace('.', '_')}/{options['session_handle_token']}"
         return {"session_handle": dbus.ObjectPath(handle)}
 
-    @dbus.service.method(CLIPBOARD, in_signature="oa{sv}", out_signature="")
-    def RequestClipboard(self, session, options):
-        self.clipboard = session
+    @dbus.service.method(CLIPBOARD, in_signature="oa{sv}", out_signature="", async_callbacks=("done", "failed"))
+    def RequestClipboard(self, session, options, done, failed):
+        # A portal may dispatch Start on a different thread. Receiving
+        # RequestClipboard first does not mean its work has finished.
+        def finish():
+            self.clipboard = session
+            done()
+            return False
+
+        GLib.timeout_add(150, finish)
 
     @dbus.service.method(CAPTURE, in_signature="osa{sv}", out_signature="o", sender_keyword="sender")
     def Start(self, session, parent, options, sender):
-        assert options["capabilities"] == 2 and self.clipboard == session
+        assert options["capabilities"] == 2 and getattr(self, "clipboard", None) == session
         return respond(sender, options, capabilities=dbus.UInt32(2), clipboard_enabled=dbus.Boolean(True))
 
     @dbus.service.method(CLIPBOARD, in_signature="os", out_signature="h")

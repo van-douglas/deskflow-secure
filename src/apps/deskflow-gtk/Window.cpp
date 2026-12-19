@@ -228,8 +228,9 @@ void Window::buildMenu(AdwHeaderBar *header)
 #ifdef Q_OS_LINUX
         "Use Stop or Ctrl+Alt+Shift+Esc to end sharing.\n\n"
         "To share one item, enable Clipboard in Preferences and allow it in Identity and Pairings on both computers. "
-        "Copy normally. On Wayland, move the pointer to the client. Press the send shortcut on the source computer, "
-        "then paste on the destination. Choose the shortcut in Preferences."
+        "Copy normally, release all keys and press the send shortcut on the source keyboard. "
+        "On a Wayland server, move the pointer onto the client within 10 seconds. Copying again cancels the send. "
+        "Paste on the destination. Choose the shortcut in Preferences."
 #else
         "Both computers must allow clipboard access for copying and pasting."
 #endif

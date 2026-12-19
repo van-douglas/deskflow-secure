@@ -157,6 +157,72 @@ QByteArray PortalClipboard::decodeFormat(IClipboard::Format format, const QByteA
 }
 
 #ifdef Q_OS_LINUX
+namespace {
+const PortalClipboard::SupportedMime *shareableType(const char *const *types)
+{
+  if (!types || g_strv_contains(types, "x-kde-passwordManagerHint") ||
+      g_strv_contains(types, "application/x-kde-passwordManagerHint"))
+    return nullptr;
+  return PortalClipboard::pickSupportedMime(types);
+}
+} // namespace
+
+void PortalClipboard::PendingSend::changed(const char *const *types, bool ours)
+{
+  std::scoped_lock lock(m_mutex);
+  ++m_revision;
+  m_deadline = {};
+  m_type = ours ? nullptr : shareableType(types);
+}
+
+void PortalClipboard::PendingSend::cancel()
+{
+  std::scoped_lock lock(m_mutex);
+  ++m_revision;
+  m_deadline = {};
+}
+
+bool PortalClipboard::PendingSend::arm(Clock::time_point now)
+{
+  std::scoped_lock lock(m_mutex);
+  if (!m_type)
+    return false;
+  m_deadline = now + std::chrono::seconds(10);
+  return true;
+}
+
+PortalClipboard::PendingSend::Offer PortalClipboard::PendingSend::take(Clock::time_point now)
+{
+  std::scoped_lock lock(m_mutex);
+  const auto deadline = std::exchange(m_deadline, {});
+  return {now < deadline ? m_type : nullptr, m_revision};
+}
+
+bool PortalClipboard::PendingSend::current(const Offer &offer) const
+{
+  std::scoped_lock lock(m_mutex);
+  return offer.type && offer.revision == m_revision;
+}
+
+bool PortalClipboard::sendPending(XdpSession *session, PendingSend &send)
+{
+  const auto offer = send.take();
+  if (!offer.type || !session || !transfer || !xdp_session_is_clipboard_enabled(session) ||
+      xdp_session_is_selection_owned_by_session(session) || !transfer(Action::Clear, 0, -1) || !send.current(offer))
+    return false;
+
+  // A change during the pipe read must also invalidate the authorization.
+  // The clipboard worker publishes a sealed snapshot only on Commit.
+  const int fd = xdp_session_selection_read(session, offer.type->mime);
+  if (fd < 0 || !transfer(Action::Import, static_cast<int>(offer.type->format), fd))
+    return false;
+  if (!send.current(offer)) {
+    transfer(Action::Clear, 0, -1);
+    return false;
+  }
+  return transfer(Action::Commit, 0, -1);
+}
+
 void PortalClipboard::claimOwnership(EiClipboard *, XdpSession *session)
 {
   if (!transfer || !session)
@@ -191,18 +257,14 @@ bool PortalClipboard::readSelectionIntoCache(
     EiClipboard *, XdpSession *session, const char *const *mimeTypes, qint64 maxBytes
 )
 {
-  if (!transfer || !session || !transfer(Action::Clear, 0, -1) || !mimeTypes || maxBytes <= 0 ||
-      g_strv_contains(mimeTypes, "x-kde-passwordManagerHint") ||
-      g_strv_contains(mimeTypes, "application/x-kde-passwordManagerHint"))
+  if (!transfer || !session || !transfer(Action::Clear, 0, -1) || maxBytes <= 0)
     return false;
 
   // One read per gesture. Never retry against a later selection or
   // assemble multiple representations from potentially different owners.
-  for (const auto &entry : kSupportedMimes) {
-    if (!g_strv_contains(mimeTypes, entry.mime))
-      continue;
-    const int fd = xdp_session_selection_read(session, entry.mime);
-    return fd >= 0 && transfer(Action::Import, static_cast<int>(entry.format), fd) && transfer(Action::Commit, 0, -1);
+  if (const auto *entry = shareableType(mimeTypes)) {
+    const int fd = xdp_session_selection_read(session, entry->mime);
+    return fd >= 0 && transfer(Action::Import, static_cast<int>(entry->format), fd) && transfer(Action::Commit, 0, -1);
   }
   return false;
 }

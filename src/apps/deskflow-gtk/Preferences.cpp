@@ -83,9 +83,8 @@ void Window::preferences()
 #ifdef Q_OS_LINUX
   auto *sharing = group(
       form.body, "Clipboard",
-      "Enable on both computers and grant clipboard permission when pairing. Copy normally, release all keys, then "
-      "press the full shortcut on "
-      "the source computer. Received items expire in Deskflow after one minute."
+      "Enable on both computers and grant clipboard permission when pairing. Copy normally, release all keys, "
+      "then press the send shortcut on the same keyboard. Received items expire in Deskflow after one minute."
   );
   auto *clipboard = flag(sharing, "Send and receive individual items", Server::EnableClipboard);
   const auto shortcuts = clipboardShortcuts();
@@ -95,7 +94,8 @@ void Window::preferences()
   writes.append([=] { Settings::setValue(Core::ClipboardShortcut, shortcuts.value(selected(shortcut))); });
   depend(clipboard, spin(sharing, "Size limit (MiB)", Server::ClipboardSize, 1, 64));
   setSubtitle(
-      clipboard, server() ? "On Wayland, move the pointer to the destination before pressing the shortcut."
+      clipboard, server() ? "On Wayland, press the shortcut, then move onto the client within 10 seconds. "
+                            "Copying again cancels the send."
                           : "Use this computer’s keyboard to send back to the server."
   );
   row(general, "process-stop-symbolic", "Emergency stop",

@@ -10,6 +10,9 @@
 
 #include "mt/Thread.h"
 #include "platform/EiComputer.h"
+#if defined(HAVE_LIBPORTAL_CLIPBOARD) && defined(Q_OS_LINUX)
+#include "platform/PortalClipboard.h"
+#endif
 
 #include <QByteArray>
 
@@ -34,6 +37,10 @@ public:
   PortalInputCapture(EiComputer *computer, IEventQueue *events);
   ~PortalInputCapture();
   bool sendClipboard() const;
+  bool armClipboard();
+  // False means the portal is not active yet. A read attempt is final.
+  bool sendPendingClipboard();
+  void cancelPendingClipboard();
   void claimClipboard() const;
 
   // Get the clipboard for the specified ID
@@ -185,6 +192,9 @@ private:
   std::vector<BarrierInfo> m_barrierInfo;
 
   EiClipboard *m_clipboard = nullptr;
+#if defined(HAVE_LIBPORTAL_CLIPBOARD) && defined(Q_OS_LINUX)
+  PortalClipboard::PendingSend m_pendingSend;
+#endif
 };
 
 } // namespace deskflow

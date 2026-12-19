@@ -121,11 +121,19 @@ class Portal(Shortcuts):
         if self.edge == (710, 0, 710, 829):
             activation = {"activation_id": dbus.UInt32(1), "barrier_id": dbus.UInt32(1),
                           "cursor_position": dbus.Struct([710.0, 388.0], signature="dd")}
-            signal(DESKTOP, CAPTURE, "Activated", sender, "oa{sv}", session, activation)
+            def activate():
+                if Path("/tmp/v2").exists() and not Path("/tmp/cross").exists():
+                    return True
+                signal(DESKTOP, CAPTURE, "Activated", sender, "oa{sv}", session, activation)
+                return False
+
             if Path("/tmp/v2").exists():
                 types = dbus.Array(["text/plain", "text/plain;charset=utf-8"], signature="s")
                 signal(DESKTOP, CLIPBOARD, "SelectionOwnerChanged", sender, "oa{sv}", session, {"mime_types": types})
                 Path("/tmp/selection").touch()
+                GLib.timeout_add(20, activate)
+            else:
+                activate()
             Path("/tmp/right").touch()
         elif self.edge == (0, 830, 709, 830):
             Path("/tmp/bottom").touch()

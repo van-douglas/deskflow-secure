@@ -116,6 +116,11 @@ struct Controller
 
   bool configure(const Message &request)
   {
+#if WINAPI_LIBEI
+    // A pending local gesture cannot follow a change in the verified peers.
+    if (auto *ei = dynamic_cast<EiComputer *>(&device))
+      ei->cancelPendingClipboard();
+#endif
     const bool hadKeyboard = access.keyboard();
     const bool hadClipboard = access.clipboard();
     if (!access.update(request, primary))
@@ -194,7 +199,7 @@ struct Controller
 #endif
       sent = portal().call(Message(Op::Capture)).args[0];
     if (!sent)
-      LOG_WARN("Clipboard item unavailable. Check permissions and move to the destination before sending.");
+      LOG_WARN("Clipboard item unavailable. Check permissions, copy again and press the full shortcut.");
     return true;
   }
 

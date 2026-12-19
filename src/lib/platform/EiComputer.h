@@ -49,6 +49,7 @@ public:
   EiComputer(bool isPrimary, IEventQueue *events, bool usePortal, bool deferPortal = false);
   void startPortal(bool keyboard, bool clipboard, std::uint32_t clipboardHotkey = 0);
   bool sendPortalClipboard() const;
+  void cancelPendingClipboard() const;
   bool keyboardAllowed() const
   {
     return m_keyboardAllowed;
@@ -201,6 +202,7 @@ private:
 
   // true if mouse has entered the computer
   bool m_isOnComputer;
+  bool m_waitingForCapture = false;
 
   // server: last pointer position
   // client: position sent before enter()

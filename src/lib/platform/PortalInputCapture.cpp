@@ -255,12 +255,42 @@ gboolean PortalInputCapture::timeoutHandler() const
 
 void PortalInputCapture::handleSessionClosed(XdpSession *session)
 {
+  cancelPendingClipboard();
   LOG_ERR("portal input capture session was closed, exiting");
   g_main_loop_quit(m_glibMainLoop);
   m_events->addEvent(Event(EventTypes::Quit));
 
   g_signal_handler_disconnect(session, m_signals.at(Signal::SessionClosed));
   m_signals.at(Signal::SessionClosed) = 0;
+}
+
+bool PortalInputCapture::armClipboard()
+{
+#if defined(HAVE_LIBPORTAL_CLIPBOARD) && defined(Q_OS_LINUX)
+  return m_computer->clipboardAllowed() && !m_isActive && m_pendingSend.arm();
+#else
+  return false;
+#endif
+}
+
+void PortalInputCapture::cancelPendingClipboard()
+{
+#if defined(HAVE_LIBPORTAL_CLIPBOARD) && defined(Q_OS_LINUX)
+  m_pendingSend.cancel();
+#endif
+}
+
+bool PortalInputCapture::sendPendingClipboard()
+{
+#if defined(HAVE_LIBPORTAL_CLIPBOARD) && defined(Q_OS_LINUX)
+  if (!m_isActive)
+    return false;
+  if (m_session && m_computer->clipboardAllowed() && m_computer->maximumClipboardSize() > 0)
+    PortalClipboard::sendPending(xdp_input_capture_session_get_session(m_session), m_pendingSend);
+  else
+    cancelPendingClipboard();
+#endif
+  return true;
 }
 
 bool PortalInputCapture::sendClipboard() const
@@ -362,9 +392,24 @@ void PortalInputCapture::setupSession(XdpInputCaptureSession *session)
   handleZonesChanged(session, nullptr);
 
 #ifdef HAVE_LIBPORTAL_CLIPBOARD
-  if (m_computer->clipboardAllowed() && xdp_session_is_clipboard_enabled(parentSession))
+  if (m_computer->clipboardAllowed() && xdp_session_is_clipboard_enabled(parentSession)) {
     m_signals.at(SelectionTransfer) =
         g_signal_connect(G_OBJECT(parentSession), "selection-transfer", G_CALLBACK(selectionTransfer), this);
+#ifdef Q_OS_LINUX
+    // Track offer changes, including replacement with the same MIME types.
+    // The portal allows reading the contents only during active capture.
+    g_signal_connect(
+        parentSession, "selection-owner-changed",
+        G_CALLBACK(+[](XdpSession *, char **types, gboolean ours, gpointer data) {
+          static_cast<PortalInputCapture *>(data)->m_pendingSend.changed(types, ours);
+        }),
+        this
+    );
+    m_pendingSend.changed(
+        xdp_session_get_selection_mime_types(parentSession), xdp_session_is_selection_owned_by_session(parentSession)
+    );
+#endif
+  }
 #endif
 }
 
@@ -701,6 +746,7 @@ void PortalInputCapture::enable()
 
 void PortalInputCapture::disable()
 {
+  cancelPendingClipboard();
   if (m_enabled) {
     LOG_DEBUG("disabling the portal input capture session");
     xdp_input_capture_session_disable(m_session);
@@ -731,6 +777,7 @@ void PortalInputCapture::release(double x, double y)
 
 void PortalInputCapture::handleDisabled(const XdpInputCaptureSession *, const GVariant *)
 {
+  cancelPendingClipboard();
   LOG_DEBUG("portal cb disabled");
 
   if (!m_enabled)
@@ -824,6 +871,8 @@ void PortalInputCapture::handleDeactivated(
 )
 {
   LOG_DEBUG("cb deactivated, id=%i", activationId);
+  // A barrier can activate and release without a screen switch. Leave()
+  // consumes the gesture on the first actual crossing.
   m_isActive = false;
 }
 

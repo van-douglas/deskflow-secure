@@ -424,6 +424,7 @@ void EiComputer::enable()
 
 void EiComputer::disable()
 {
+  cancelPendingClipboard();
   if (!m_isPrimary)
     leave();
   m_activated = false;
@@ -487,6 +488,10 @@ void EiComputer::stopEmulating() const
 
 void EiComputer::enter()
 {
+  if (m_waitingForCapture) {
+    m_waitingForCapture = false;
+    cancelPendingClipboard();
+  }
   m_isOnComputer = true;
   if (!m_isPrimary && m_eiAbs) {
     // Emulation is started lazily by ensureEmulating() on the first injected
@@ -509,6 +514,10 @@ bool EiComputer::canLeave()
 
 void EiComputer::leave()
 {
+  // Hitting a pointer barrier alone is insufficient. Wait until the server
+  // accepts the switch, while the input capture session is still active.
+  if (m_isPrimary && m_isOnComputer && m_portalInputCapture)
+    m_waitingForCapture = !m_portalInputCapture->sendPendingClipboard();
   if (!m_isPrimary) {
     stopEmulating();
     resetKeyboard();
@@ -548,9 +557,19 @@ bool EiComputer::setClipboard(ClipboardID id, const IClipboard *clipboard)
 
 bool EiComputer::sendPortalClipboard() const
 {
-  if (m_portalInputCapture)
+  if (m_portalInputCapture) {
+    if (m_managed && m_isOnComputer)
+      return m_portalInputCapture->armClipboard();
+    cancelPendingClipboard();
     return m_portalInputCapture->sendClipboard();
+  }
   return m_portalRemoteDesktop && m_portalRemoteDesktop->sendClipboard();
+}
+
+void EiComputer::cancelPendingClipboard() const
+{
+  if (m_portalInputCapture)
+    m_portalInputCapture->cancelPendingClipboard();
 }
 
 void EiComputer::claimPortalClipboard()
@@ -964,6 +983,10 @@ void EiComputer::onMotionEvent(ei_event *event)
       m_portalInputCapture->release();
     }
   } else {
+    // GNOME can briefly release the barrier before Leave arrives. Wait
+    // for live capture on this crossing only. Never retry a clipboard read.
+    if (m_waitingForCapture && m_portalInputCapture->isActive())
+      m_waitingForCapture = !m_portalInputCapture->sendPendingClipboard();
     m_bufferDX += dx;
     m_bufferDY += dy;
     auto pixelDx = static_cast<std::int32_t>(m_bufferDX);

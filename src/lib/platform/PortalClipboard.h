@@ -12,6 +12,10 @@
 
 #include <libportal/portal.h>
 
+#include <chrono>
+#include <mutex>
+#include <utility>
+
 namespace deskflow {
 
 class EiClipboard;
@@ -52,6 +56,36 @@ public:
   static QByteArray formatMimeTypes(const char *const *mimeTypes);
   static const SupportedMime *findSupportedMime(const char *mime);
   static const SupportedMime *pickSupportedMime(const char *const *available);
+#ifdef Q_OS_LINUX
+  // Portal notifications run on GLib's thread. The input thread authorizes
+  // one offer and consumes it only when the server actually leaves.
+  class PendingSend
+  {
+    using Clock = std::chrono::steady_clock;
+
+  public:
+    struct Offer
+    {
+      const SupportedMime *type;
+      uint64_t revision;
+    };
+
+    void changed(const char *const *types, bool ours);
+    void cancel();
+    bool arm(Clock::time_point now = Clock::now());
+    Offer take(Clock::time_point now = Clock::now());
+    bool current(const Offer &offer) const;
+
+  private:
+    mutable std::mutex m_mutex;
+    // Only a pointer into kSupportedMimes. Never keep portal-owned strings
+    // or read clipboard bytes while the pointer is on the server.
+    const SupportedMime *m_type = nullptr;
+    uint64_t m_revision = 0;
+    Clock::time_point m_deadline{};
+  };
+  static bool sendPending(XdpSession *session, PendingSend &send);
+#endif
   static QByteArray encodeFormat(IClipboard::Format format, const QByteArray &data);
   static QByteArray decodeFormat(IClipboard::Format format, const QByteArray &bytes);
 #ifndef Q_OS_LINUX

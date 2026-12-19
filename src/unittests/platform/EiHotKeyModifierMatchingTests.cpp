@@ -7,6 +7,9 @@
 #include "EiHotKeyModifierMatchingTests.h"
 
 #include "platform/EiComputer.h"
+#if defined(HAVE_LIBPORTAL_CLIPBOARD) && defined(Q_OS_LINUX)
+#include "platform/PortalClipboard.h"
+#endif
 
 namespace {
 constexpr KeyModifierMask AllLockModifiers = KeyModifierCapsLock | KeyModifierNumLock | KeyModifierScrollLock;
@@ -27,6 +30,67 @@ constexpr KeyModifierMask LockModifiers[] = {
 } // namespace
 
 namespace deskflow {
+
+#if defined(HAVE_LIBPORTAL_CLIPBOARD) && defined(Q_OS_LINUX)
+void EiHotKeyModifierMatchingTests::clipboardSendRequiresOneFreshAuthorization()
+{
+  using namespace std::chrono_literals;
+  const auto now = std::chrono::steady_clock::now();
+  PortalClipboard::PendingSend send;
+  const char *text[] = {"text/plain", nullptr};
+  QVERIFY(!send.arm(now));
+  send.changed(text, false);
+  QVERIFY(!send.take(now).type);
+  QVERIFY(send.arm(now));
+  const auto offer = send.take(now + 9s);
+  QVERIFY(send.current(offer));
+  QCOMPARE(offer.type->format, IClipboard::Format::Text);
+  QVERIFY(!send.take(now + 9s).type);
+  QVERIFY(send.arm(now));
+  QVERIFY(!send.take(now + 10s).type);
+}
+
+void EiHotKeyModifierMatchingTests::clipboardSendCancelledOnChange()
+{
+  PortalClipboard::PendingSend send;
+  const char *text[] = {"text/plain", nullptr};
+  send.changed(text, false);
+  QVERIFY(send.arm());
+  send.changed(text, false);
+  QVERIFY(!send.take().type);
+  QVERIFY(send.arm());
+  const auto reading = send.take();
+  QVERIFY(send.current(reading));
+  send.changed(text, false);
+  QVERIFY(!send.current(reading));
+  QVERIFY(send.arm());
+  send.cancel();
+  QVERIFY(!send.take().type);
+  QVERIFY(send.arm());
+  const auto interrupted = send.take();
+  send.cancel();
+  QVERIFY(!send.current(interrupted));
+}
+
+void EiHotKeyModifierMatchingTests::clipboardSendRejectsUnavailableOffers()
+{
+  PortalClipboard::PendingSend send;
+  const char *secret[] = {"text/plain", "application/x-kde-passwordManagerHint", nullptr};
+  const char *unsupported[] = {"text/uri-list", nullptr};
+  const char *image[] = {"image/png", nullptr};
+  send.changed(secret, false);
+  QVERIFY(!send.arm());
+  send.changed(unsupported, false);
+  QVERIFY(!send.arm());
+  send.changed(image, true);
+  QVERIFY(!send.arm());
+  send.changed(image, false);
+  QVERIFY(send.arm());
+  send.changed(nullptr, false);
+  QVERIFY(!send.take().type);
+  QVERIFY(!send.arm());
+}
+#endif
 
 void EiHotKeyModifierMatchingTests::findByMask_lockModifiers_matchHotkey_data()
 {

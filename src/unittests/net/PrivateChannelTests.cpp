@@ -283,6 +283,17 @@ private Q_SLOTS:
     QVERIFY(!selection().call(Message(Op::GetSelection), true).right);
     QFile send("/tmp/send");
     QVERIFY(send.open(QIODevice::WriteOnly));
+    QTRY_VERIFY_WITH_TIMEOUT(QFile::exists("/tmp/sent"), 2000);
+    QCOMPARE(poll(&notification, 1, 100), 0);
+    QVERIFY(!QFile::exists("/tmp/reads"));
+    QFile cross("/tmp/cross");
+    QVERIFY(cross.open(QIODevice::WriteOnly));
+    QVERIFY(input().events.receive(event, 2000));
+    QCOMPARE(event.type, static_cast<uint32_t>(EventTypes::PrimaryComputerMotionOnPrimary));
+    // The barrier alone isn't a switch. Only leaving with an authorization
+    // may make the first clipboard read.
+    QVERIFY(!QFile::exists("/tmp/reads"));
+    QVERIFY(input().call(Message(Op::Leave)).op == Op::Leave);
     QVERIFY(selection().events.receive(event, 2000));
     QCOMPARE(event.type, static_cast<uint32_t>(EventTypes::ClipboardGrabbed));
     auto result = selection().call(Message(Op::GetSelection), true);
@@ -293,6 +304,13 @@ private Q_SLOTS:
     QCOMPARE(poll(&notification, 1, 100), 0);
     QFile reads("/tmp/reads");
     QVERIFY(reads.open(QIODevice::ReadOnly));
+    QCOMPARE(reads.readAll(), QByteArray("1"));
+    // A fresh gesture during capture still sends immediately, once.
+    QVERIFY(QFile::remove("/tmp/sent"));
+    QVERIFY(selection().events.receive(event, 2000));
+    QCOMPARE(event.type, static_cast<uint32_t>(EventTypes::ClipboardGrabbed));
+    QVERIFY(selection().call(Message(Op::GetSelection), true).right);
+    QCOMPARE(poll(&notification, 1, 100), 0);
     QCOMPARE(reads.readAll(), QByteArray("1"));
     QFile stop("/tmp/stop");
     QVERIFY(stop.open(QIODevice::WriteOnly));

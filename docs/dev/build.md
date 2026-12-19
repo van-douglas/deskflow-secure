@@ -60,12 +60,16 @@ For a Linux system package, configure with `-DCMAKE_INSTALL_PREFIX=/usr`. The sy
 
 For sharing, install the matching system package including the `deskflow-identity` binary, its system bus service and permissions, `lib/sysusers.d/deskflow-id.conf` and `lib/systemd/system/deskflow-identity.service`. Ensure the package manager runs systemd-sysusers and reloads systemd and bus configuration. The service starts on demand. Only the configured, root-owned installed core can request signing access.
 
-On Arch, from the repository root after building, create and install the package as follows. Run makepkg as your normal user. Review [identity migration](../LinuxHardening.md) before switching computers.
+On Arch, quit Deskflow before updating so the input workers restart with the new core. From the repository root after building, run `makepkg` as your normal user. Review [identity migration](../LinuxHardening.md) before switching computers.
 
 ```sh
 (cd build/gtk && makepkg --force --install)
+pacman -Q deskflow-git
+/usr/bin/deskflow-core --version
 /usr/bin/deskflow
 ```
+
+When Git cannot find a version tag, Arch packages include the commit count and short Git hash after `.9999`. Rerun the CMake configure step after changing commits to refresh the version. For a two-machine test on the same architecture, install the same package file on both machines and compare the installed versions. Local edits before a commit share the same Git hash.
 
 Both interfaces use the same settings, screen layouts, shortcuts and pairings. Keep `deskflow-core` beside `deskflow`. GTK and libadwaita draw the interface. The shared controller uses Qt Core and Network, and the Linux core also uses Qt DBus and Qt Gui for platform integration and image handling. A GTK build with `-DBUILD_TESTS=OFF` skips Qt Test and LinguistTools.
 

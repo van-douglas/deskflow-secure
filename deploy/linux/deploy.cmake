@@ -27,6 +27,21 @@ install(
 )
 
 # Prepare PKGBUILD for Arch Linux
+# Without a reachable version tag every snapshot has the same 9999 tweak.
+# Keep successive Arch packages sortable and identify the source revision.
+set(ARCH_PKGVER "${CMAKE_PROJECT_VERSION}")
+if(CMAKE_PROJECT_VERSION_TWEAK EQUAL 9999 AND GIT_SHA_SHORT)
+  execute_process(
+    COMMAND ${GIT_EXECUTABLE} rev-list --count HEAD
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+    OUTPUT_VARIABLE ARCH_REVISION
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+  )
+  if(ARCH_REVISION MATCHES "^[0-9]+$")
+    string(APPEND ARCH_PKGVER ".r${ARCH_REVISION}.g${GIT_SHA_SHORT}")
+  endif()
+endif()
+
 if(BUILD_GTK_GUI)
   set(GUI_PACKAGES "'gtk4>=4.12' 'libadwaita>=1.5' polkit acl")
 else()

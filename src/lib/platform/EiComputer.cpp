@@ -436,7 +436,14 @@ void EiComputer::ensureEmulating() const
     return;
 
   m_idleEmulationTimer = m_events->newOneShotTimer(s_idleEmulationTimeout, nullptr);
-  m_events->addHandler(EventTypes::Timer, m_idleEmulationTimer, [this](const auto &) { stopEmulating(); });
+  m_events->addHandler(EventTypes::Timer, m_idleEmulationTimer, [this](const auto &) {
+    // Stopping emulation releases Ctrl even if it is physically held. The
+    // next relayed key-up will arm a new idle timer.
+    if (m_keyState->hasHeldKeys())
+      cancelIdleEmulationTimer();
+    else
+      stopEmulating();
+  });
 }
 
 void EiComputer::stopEmulating() const
@@ -464,6 +471,7 @@ void EiComputer::enter()
   } else if (m_isPrimary) {
     LOG_DEBUG("releasing input capture at x=%i y=%i", m_cursorX, m_cursorY);
     m_portalInputCapture->release(m_cursorX, m_cursorY);
+    resetKeyboard();
     // no more button events once capture is released, so drop any held state
     updateButtons();
   }
@@ -668,6 +676,7 @@ void EiComputer::removeDevice(struct ei_device *device)
     wasTracked = true;
   }
   if (device == m_eiKeyboard) {
+    resetKeyboard();
     m_eiKeyboard = ei_device_unref(m_eiKeyboard);
     wasTracked = true;
   }
@@ -767,27 +776,26 @@ bool EiComputer::onHotkey(KeyID keyid, bool isPressed, KeyModifierMask mask)
 
 void EiComputer::onKeyEvent(ei_event *event)
 {
-  auto keycode = ei_event_keyboard_get_key(event);
-  uint32_t keyval = keycode + 8;
-  bool pressed = ei_event_keyboard_get_key_is_press(event);
-  KeyID keyid = m_keyState->mapKeyFromKeyval(keyval);
-  auto keybutton = static_cast<KeyButton>(keyval);
-  bool repeat;
-
-  m_keyState->updateXkbState(keyval, pressed);
-  KeyModifierMask mask = m_keyState->pollActiveModifiers();
-
-  repeat = pressed && m_lastPressed == keyid && keyid != kKeyNone;
-
-  m_lastPressed = pressed ? keyid : kKeyNone;
-
-  if (m_isPrimary && onHotkey(keyid, pressed, mask)) {
+  const auto code = ei_event_keyboard_get_key(event);
+  if (!m_isPrimary || ei_event_get_device(event) != m_eiKeyboard || code >= IKeyState::s_numButtons - 8)
     return;
-  }
+  const auto button = static_cast<KeyButton>(code + 8);
+  const auto pressed = ei_event_keyboard_get_key_is_press(event);
+  const auto key = m_keyState->mapKeyFromKeyval(button);
+  m_keyState->updateXkbState(button, pressed);
 
-  if (keyid != kKeyNone) {
-    m_keyState->sendKeyEvent(getEventTarget(), pressed, repeat, keyid, mask, 1, keybutton);
-  }
+  // A hotkey matched only after the press must not swallow its release.
+  if (!m_keyState->isKeyDown(button) && onHotkey(key, pressed, m_keyState->pollActiveModifiers()))
+    return;
+  m_keyState->sendCapturedKey(getEventTarget(), button, key, pressed);
+}
+
+void EiComputer::resetKeyboard()
+{
+  if (m_isPrimary)
+    m_keyState->endCapture(getEventTarget());
+  else
+    m_keyState->updateKeyState();
 }
 
 void EiComputer::onButtonEvent(ei_event *event)
@@ -946,6 +954,9 @@ void EiComputer::handlePortalSessionClosed()
   // Portal may or may not EI_EVENT_DISCONNECT us before sending the DBus Closed
   // signal. Let's clean up either way.
   LOG_DEBUG("eis handling portal session closed");
+  resetKeyboard();
+  cancelIdleEmulationTimer();
+  m_isEmulating = false;
   cleanupEi();
   initEi();
 }
@@ -1015,6 +1026,8 @@ void EiComputer::handleSystemEvent(const Event &)
       break;
     case EI_EVENT_DEVICE_PAUSED:
       LOG_DEBUG("device %s is paused", ei_device_get_name(device));
+      if (device == m_eiKeyboard)
+        resetKeyboard();
       m_isEmulating = false;
       // a paused device is reset to neutral by the EIS side and sends no
       // further events, so the releases for held buttons never arrive
@@ -1028,7 +1041,17 @@ void EiComputer::handleSystemEvent(const Event &)
       }
       break;
     case EI_EVENT_KEYBOARD_MODIFIERS:
-      m_keyState->updateLockedModifiers(ei_event_keyboard_get_xkb_mods_locked(event));
+      if (device != m_eiKeyboard)
+        break;
+      if (m_isPrimary) {
+        m_keyState->updateCaptureModifiers(
+            ei_event_keyboard_get_xkb_mods_depressed(event), ei_event_keyboard_get_xkb_mods_latched(event),
+            ei_event_keyboard_get_xkb_mods_locked(event), ei_event_keyboard_get_xkb_group(event)
+        );
+      } else {
+        // Sender feedback is asynchronous. Preserve locally injected keys.
+        m_keyState->updateLockedModifiers(ei_event_keyboard_get_xkb_mods_locked(event));
+      }
       break;
 
     // events below are for a receiver context (barriers)
@@ -1039,6 +1062,8 @@ void EiComputer::handleSystemEvent(const Event &)
       break;
     case EI_EVENT_DEVICE_STOP_EMULATING:
       LOG_DEBUG("device %s stopped emulating", ei_device_get_name(device));
+      if (device == m_eiKeyboard)
+        resetKeyboard();
       break;
     case EI_EVENT_KEYBOARD_KEY:
       onKeyEvent(event);

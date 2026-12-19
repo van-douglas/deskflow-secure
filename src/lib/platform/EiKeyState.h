@@ -10,6 +10,8 @@
 #include "deskflow/KeyState.h"
 #include "platform/EiComputer.h"
 
+#include <map>
+#include <memory>
 #include <xkbcommon/xkbcommon.h>
 
 struct xkb_context;
@@ -35,7 +37,13 @@ public:
   void pollPressedKeys(KeyButtonSet &pressedKeys) const override;
   KeyID mapKeyFromKeyval(std::uint32_t keyval) const;
   void updateXkbState(std::uint32_t keyval, bool isPressed);
+  void updateCaptureModifiers(
+      xkb_mod_mask_t depressed, xkb_mod_mask_t latched, xkb_mod_mask_t locked, xkb_layout_index_t group
+  );
   void updateLockedModifiers(xkb_mod_mask_t lockedMods);
+  void sendCapturedKey(void *target, KeyButton button, KeyID key, bool pressed);
+  void endCapture(void *target);
+  bool hasHeldKeys() const;
   void clearStaleModifiers() override;
 
 protected:
@@ -52,6 +60,10 @@ private:
   xkb_context *m_xkb = nullptr;
   xkb_keymap *m_xkbKeymap = nullptr;
   xkb_state *m_xkbState = nullptr;
+  // Once EIS supplies masks, keep key transitions and serialized masks
+  // in separate XKB states. XKB tracks physical key counts only in the former.
+  std::unique_ptr<xkb_state, decltype(&xkb_state_unref)> m_physicalKeys{nullptr, xkb_state_unref};
+  std::map<KeyButton, KeyID> m_capturedKeys;
 };
 
 } // namespace deskflow

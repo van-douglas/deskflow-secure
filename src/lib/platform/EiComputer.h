@@ -123,6 +123,7 @@ private:
   void sendEvent(EventTypes type, void *data);
   ButtonID mapButtonFromEvdev(ei_event *event) const;
   void onKeyEvent(ei_event *event);
+  void resetKeyboard();
   void onButtonEvent(ei_event *event);
   void sendWheelEvents(ei_device *device, const int threshold, double dx, double dy, bool is_discrete);
   void onPointerScrollEvent(ei_event *event);
@@ -152,8 +153,6 @@ private:
 
   // keyboard stuff
   EiKeyState *m_keyState = nullptr;
-
-  KeyID m_lastPressed = kKeyNone;
 
   // mouse buttons currently held, indexed by ButtonID
   std::bitset<NumButtonIDs> m_buttons;

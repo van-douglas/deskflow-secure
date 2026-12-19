@@ -45,6 +45,7 @@ void EiKeyState::initDefaultKeymap()
     xkb_state_unref(m_xkbState);
   }
   m_xkbState = xkb_state_new(m_xkbKeymap);
+  m_physicalKeys.reset();
 }
 
 void EiKeyState::init(int fd, size_t len)
@@ -80,6 +81,7 @@ void EiKeyState::init(int fd, size_t len)
     xkb_state_unref(m_xkbState);
   }
   m_xkbState = xkb_state_new(m_xkbKeymap);
+  m_physicalKeys.reset();
 }
 
 EiKeyState::~EiKeyState()
@@ -107,10 +109,56 @@ std::int32_t EiKeyState::pollActiveGroup() const
   return xkb_state_serialize_layout(m_xkbState, XKB_STATE_LAYOUT_EFFECTIVE);
 }
 
-void EiKeyState::pollPressedKeys(KeyButtonSet &) const
+void EiKeyState::pollPressedKeys(KeyButtonSet &pressedKeys) const
 {
-  // FIXME
-  return;
+  for (const auto &[button, key] : m_capturedKeys)
+    pressedKeys.insert(button);
+}
+
+bool EiKeyState::hasHeldKeys() const
+{
+  for (KeyButton button = 1; button < s_numButtons; ++button) {
+    if (isKeyDown(button))
+      return true;
+  }
+  return false;
+}
+
+void EiKeyState::sendCapturedKey(void *target, KeyButton button, KeyID key, bool pressed)
+{
+  if (!button || button >= s_numButtons)
+    return;
+
+  // Match the release to the physical press even if the layout or modifiers
+  // changed in between. Two different keys can produce the same symbol.
+  const auto it = m_capturedKeys.find(button);
+  const bool repeat = pressed && it != m_capturedKeys.end();
+  if (it != m_capturedKeys.end()) {
+    key = it->second;
+    if (!pressed)
+      m_capturedKeys.erase(it);
+  } else if (pressed && key != kKeyNone) {
+    m_capturedKeys.emplace(button, key);
+  } else {
+    return;
+  }
+
+  const auto mask = pollActiveModifiers();
+  onKey(button, pressed, mask);
+  sendKeyEvent(target, pressed, repeat, key, mask, 1, button);
+}
+
+void EiKeyState::endCapture(void *target)
+{
+  // A paused or removed keyboard does not send the missing releases.
+  m_physicalKeys.reset();
+  clearStaleModifiers();
+  const auto mask = pollActiveModifiers();
+  for (const auto &[button, key] : m_capturedKeys) {
+    onKey(button, false, mask);
+    sendKeyEvent(target, false, false, key, mask, 1, button);
+  }
+  m_capturedKeys.clear();
 }
 
 std::uint32_t EiKeyState::convertModMask(xkb_mod_mask_t xkbModMaskIn, bool mapMod2ToNumLock) const
@@ -336,7 +384,38 @@ KeyID EiKeyState::mapKeyFromKeyval(uint32_t keyval) const
 
 void EiKeyState::updateXkbState(uint32_t keyval, bool isPressed)
 {
-  xkb_state_update_key(m_xkbState, keyval, isPressed ? XKB_KEY_DOWN : XKB_KEY_UP);
+  const auto direction = isPressed ? XKB_KEY_DOWN : XKB_KEY_UP;
+  if (!m_physicalKeys) {
+    xkb_state_update_key(m_xkbState, keyval, direction);
+    return;
+  }
+
+  // Some backends only send an initial snapshot. Apply just the bits
+  // changed by this key so an unrelated modifier held on entry survives.
+  const auto before = xkb_state_serialize_mods(m_physicalKeys.get(), XKB_STATE_MODS_DEPRESSED);
+  const auto changed = xkb_state_update_key(m_physicalKeys.get(), keyval, direction);
+  if (!(changed & XKB_STATE_MODS_DEPRESSED))
+    return;
+  const auto after = xkb_state_serialize_mods(m_physicalKeys.get(), XKB_STATE_MODS_DEPRESSED);
+  const auto reported = xkb_state_serialize_mods(m_xkbState, XKB_STATE_MODS_DEPRESSED);
+  const auto delta = before ^ after;
+  updateCaptureModifiers(
+      (reported & ~delta) | (after & delta), xkb_state_serialize_mods(m_xkbState, XKB_STATE_MODS_LATCHED),
+      xkb_state_serialize_mods(m_xkbState, XKB_STATE_MODS_LOCKED), pollActiveGroup()
+  );
+}
+
+void EiKeyState::updateCaptureModifiers(
+    xkb_mod_mask_t depressed, xkb_mod_mask_t latched, xkb_mod_mask_t locked, xkb_layout_index_t group
+)
+{
+  // On a receiver these snapshots are ordered with the keys. A modifier
+  // already held when capture starts may never have a separate key-down.
+  if (!m_physicalKeys) {
+    m_physicalKeys.reset(m_xkbState);
+    m_xkbState = xkb_state_new(m_xkbKeymap);
+  }
+  xkb_state_update_mask(m_xkbState, depressed, latched, locked, 0, 0, group);
 }
 
 void EiKeyState::updateLockedModifiers(xkb_mod_mask_t lockedMods)
@@ -355,6 +434,9 @@ void EiKeyState::updateLockedModifiers(xkb_mod_mask_t lockedMods)
 
 void EiKeyState::clearStaleModifiers()
 {
+  // The switch to a client may run after the first capture report.
+  if (m_physicalKeys)
+    return;
   const auto lockedMods = xkb_state_serialize_mods(m_xkbState, XKB_STATE_MODS_LOCKED);
   const auto lockedLayout = xkb_state_serialize_layout(m_xkbState, XKB_STATE_LAYOUT_LOCKED);
 

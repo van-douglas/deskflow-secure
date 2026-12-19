@@ -17,6 +17,11 @@ class EiKeyStateTests : public QObject
 
 private Q_SLOTS:
   void initTestCase();
+  void captureModifiersWithoutKeyDown();
+  void physicalCtrlBetweenModifierReports();
+  void captureInterruptedWithKeysDown();
+  void releaseMatchesPhysicalPress();
+  void heldShortcutRemainsActiveUntilRelease();
   void clearStaleModifiers_shiftDownAndNumLockOn_shiftClearedAndNumLockPreserved();
   void updateLockedModifiers_compositorLockState_numLockFollowsCompositor();
 

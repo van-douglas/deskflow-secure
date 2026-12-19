@@ -119,10 +119,12 @@ void Window::preferences()
     flag(input, "Invert horizontal scrolling", Client::InvertXScroll);
     spin(input, "Horizontal scroll speed", Client::XScrollScale, 0.1, 10, 0.1);
   }
+#ifndef Q_OS_LINUX
   auto *security = group(form.body, "Identity");
   auto *cert = edit(security, "Certificate path", Settings::Security::Certificate);
   browse(cert);
   gtk_widget_set_sensitive(cert, !busy());
+#endif
   auto *logging = group(form.body, "Logging");
   auto *level = choice(
       logging, "Log level", LogLevel::logLevelNames(), static_cast<int>(LogLevel::fromOption(Settings::logLevelText()))
@@ -139,6 +141,7 @@ void Window::preferences()
   depend(leave, edit(commands, "Exit command", Core::ComputerExitCommand));
 #endif
   on(form.apply, "clicked", [=, this] {
+#ifndef Q_OS_LINUX
     const auto certificate = text(cert).trimmed();
     if (!QDir::isAbsolutePath(certificate) ||
         (certificate != Settings::value(Settings::Security::Certificate).toString() && QFile::exists(certificate) &&
@@ -146,6 +149,7 @@ void Window::preferences()
       alert(m_window, "Invalid certificate path", "Choose an Ed25519 certificate or an unused absolute path.");
       return;
     }
+#endif
     if (active(file) && !QDir::isAbsolutePath(text(path).trimmed())) {
       alert(m_window, "Invalid log file", "Choose an absolute path for the log file.");
       return;

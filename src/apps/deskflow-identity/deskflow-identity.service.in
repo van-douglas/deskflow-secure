@@ -1,0 +1,36 @@
+# SPDX-License-Identifier: MIT
+[Unit]
+Description=Deskflow TLS identity service
+
+[Service]
+Type=dbus
+BusName=org.deskflow.Identity1
+ExecStart=@CMAKE_INSTALL_FULL_LIBEXECDIR@/deskflow-identity
+User=deskflow-id
+Group=deskflow-id
+StateDirectory=deskflow-identity
+StateDirectoryMode=0700
+UMask=0077
+LimitCORE=0
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=~@mount @reboot @swap @raw-io @debug

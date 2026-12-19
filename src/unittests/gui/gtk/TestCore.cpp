@@ -8,6 +8,7 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
+#include <QTimer>
 
 int main(int argc, char **argv)
 {
@@ -34,6 +35,19 @@ int main(int argc, char **argv)
     if (!trust.load(path + ".paired.json") || !trust.lookup(digest, endpoint)) {
       server.broadcastCommand("connectionState", sharing ? "Listening" : "Connecting");
       server.broadcastCommand("peerFingerprint", QString::fromLatin1(request));
+      // The Linux client retries within the authorized core after pairing.
+#ifdef Q_OS_LINUX
+      QTimer retry;
+      if (!sharing) {
+        QObject::connect(&retry, &QTimer::timeout, &app, [&] {
+          if (trust.load(path + ".paired.json") && trust.lookup(digest, endpoint)) {
+            retry.stop();
+            server.broadcastCommand("connectionState", "Connected");
+          }
+        });
+        retry.start(100);
+      }
+#endif
       return app.exec();
     }
   }

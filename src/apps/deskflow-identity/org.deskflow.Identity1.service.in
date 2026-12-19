@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: MIT
+[D-BUS Service]
+Name=org.deskflow.Identity1
+User=deskflow-id
+Exec=@CMAKE_INSTALL_FULL_LIBEXECDIR@/deskflow-identity
+SystemdService=deskflow-identity.service

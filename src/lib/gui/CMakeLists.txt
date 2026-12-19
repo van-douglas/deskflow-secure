@@ -21,7 +21,6 @@ add_library(${target} STATIC
   FileTail.h
   Logger.cpp
   Logger.h
-  TlsUtility.cpp
   TlsUtility.h
   config/ComputerConfig.h
   config/Computer.cpp
@@ -43,10 +42,10 @@ add_library(${target} STATIC
 )
 target_link_libraries(${target} PUBLIC common net)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-  target_sources(${target} PRIVATE PairingRequest.cpp)
+  target_sources(${target} PRIVATE PairingRequest.cpp LinuxTlsUtility.cpp)
   target_link_libraries(${target} PRIVATE Qt6::DBus)
 else()
-  target_sources(${target} PRIVATE LocalPairings.cpp)
+  target_sources(${target} PRIVATE LocalPairings.cpp TlsUtility.cpp)
 endif()
 if(BUILD_GTK_GUI)
   return()

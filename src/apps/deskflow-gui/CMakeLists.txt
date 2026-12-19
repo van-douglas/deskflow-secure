@@ -41,6 +41,10 @@ add_executable(${target} WIN32 MACOSX_BUNDLE
   deskflow-gui.cpp
 )
 
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  add_dependencies(${target} deskflow-core deskflow-network-setup deskflow-identity)
+endif()
+
 target_link_libraries(
   ${target}
   gui

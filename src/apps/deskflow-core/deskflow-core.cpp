@@ -17,6 +17,7 @@
 #include "common/LinuxNetwork.h"
 #include "common/PlatformInfo.h"
 #include "common/Settings.h"
+#include "net/LinuxIdentity.h"
 #include <QTimer>
 #include <gio/gio.h>
 #endif
@@ -166,6 +167,17 @@ int main(int argc, char **argv)
     QTextStream(stderr) << denied << '\n';
     return s_exitFailed;
   }
+  const auto identityError = deskflow::identity::start(parser.serverMode());
+  if (!identityError.isEmpty()) {
+    QTextStream(stderr) << identityError << '\n';
+    return s_exitIdentity;
+  }
+  // The administrator prompt can outlast a network or policy change.
+  const auto changed = deskflow::lan::checkAccess(parser.serverMode(), hosts);
+  if (!changed.isEmpty()) {
+    QTextStream(stderr) << changed << '\n';
+    return s_exitFailed;
+  }
 #endif
 
   EventQueue events;
@@ -189,7 +201,9 @@ int main(int argc, char **argv)
   QTimer policyTimer;
   bool revoked = false;
   QObject::connect(&policyTimer, &QTimer::timeout, &app, [&] {
-    const auto error = deskflow::lan::checkAccess(parser.serverMode(), hosts);
+    const auto error = deskflow::identity::available()
+                           ? deskflow::lan::checkAccess(parser.serverMode(), hosts)
+                           : QStringLiteral("Identity service disconnected or the certificate was replaced.");
     if (!error.isEmpty()) {
       policyTimer.stop();
       revoked = true;

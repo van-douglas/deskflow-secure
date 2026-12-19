@@ -23,4 +23,22 @@
       <allow_active>auth_admin</allow_active>
     </defaults>
   </action>
+  <action id="org.deskflow.network.use-identity">
+    <description>Use the Deskflow identity for this sharing session</description>
+    <message>Administrator authentication is required to sign TLS handshakes for this Deskflow session.</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+  </action>
+  <action id="org.deskflow.network.rotate-identity">
+    <description>Replace this Deskflow identity</description>
+    <message>Administrator authentication is required to replace the Deskflow key and end active sessions.</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+  </action>
 </policyconfig>

@@ -71,7 +71,14 @@ void IpcClient::failConnection()
 
 void IpcClient::handleDisconnected()
 {
-  if (m_state == State::Connecting && m_retryCount < 10) {
+  int attempts = 10;
+#ifdef Q_OS_LINUX
+  // A freshly launched core waits for administrator approval before opening
+  // IPC. Keep the expected PID check and per-frame deadline unchanged.
+  if (m_expectedPid > 0)
+    attempts = 260; // 130 s including identity lookup and the 120 s Polkit call
+#endif
+  if (m_state == State::Connecting && m_retryCount < attempts) {
     m_frameTimer.stop();
     m_retryTimer.start(500);
   } else if (m_state != State::Unconnected && m_state != State::Disconnecting) {

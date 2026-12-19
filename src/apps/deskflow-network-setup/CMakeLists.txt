@@ -5,8 +5,10 @@ find_package(PkgConfig REQUIRED)
 pkg_check_modules(POLKIT REQUIRED IMPORTED_TARGET polkit-gobject-1)
 pkg_check_modules(ACL REQUIRED IMPORTED_TARGET libacl)
 
-add_executable(deskflow-network-setup main.cpp PolicyFile.cpp PolicyFile.h)
-target_link_libraries(deskflow-network-setup PRIVATE common peer-trust PkgConfig::POLKIT PkgConfig::ACL)
+pkg_check_modules(VERIFIER REQUIRED IMPORTED_TARGET libseccomp>=2.5)
+add_executable(deskflow-network-setup main.cpp CoreVerifier.cpp CoreVerifier.h PolicyFile.cpp PolicyFile.h)
+target_compile_definitions(deskflow-network-setup PRIVATE DESKFLOW_INSTALLED_CORE="${CMAKE_INSTALL_FULL_BINDIR}/deskflow-core")
+target_link_libraries(deskflow-network-setup PRIVATE common peer-trust PkgConfig::POLKIT PkgConfig::ACL PkgConfig::VERIFIER)
 install(TARGETS deskflow-network-setup RUNTIME DESTINATION ${CMAKE_INSTALL_LIBEXECDIR})
 
 set(bus_name org.deskflow.NetworkSetup1)

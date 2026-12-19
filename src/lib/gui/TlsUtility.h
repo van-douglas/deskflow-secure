@@ -11,7 +11,11 @@
 
 namespace deskflow::gui::TlsUtility {
 
+#ifndef Q_OS_LINUX
 bool generateCertificate();
+#endif
+
+// On Linux these functions query the identity service and ignore the legacy path.
 
 /**
  * @brief isCertValid

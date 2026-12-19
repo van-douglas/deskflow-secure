@@ -286,35 +286,9 @@ void SecureSocket::initSsl(bool server)
 
 bool SecureSocket::loadCertificate(const QString &filename)
 {
-  std::scoped_lock ssl_lock{ssl_mutex_};
-
-  if (!m_ssl || !m_ssl->m_context)
-    return false;
-  if (SSL_CTX_get0_privatekey(m_ssl->m_context)) {
-    return true;
-  }
-  if (filename.isEmpty()) {
-    SslLogger::logError("tls certificate is not specified");
-    return false;
-  }
-
-  QFile file(filename);
-  if (!file.open(QFile::ReadOnly)) {
-    SslLogger::logError("could not open tls certificate");
-    return false;
-  }
-
-  if (!deskflow::loadPemCertificate(m_ssl->m_context, file)) {
-    SslLogger::logError("could not read tls certificate and private key with safe permissions");
-    return false;
-  }
-
-  if (!SSL_CTX_check_private_key(m_ssl->m_context)) {
-    SslLogger::logError("could not verify tls private key");
-    return false;
-  }
-
-  return true;
+  std::scoped_lock lock{ssl_mutex_};
+  return m_ssl && m_ssl->m_context &&
+         (SSL_CTX_get0_privatekey(m_ssl->m_context) || deskflow::loadLocalCertificate(m_ssl->m_context, filename));
 }
 
 void SecureSocket::initContext(bool server)

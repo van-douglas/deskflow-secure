@@ -2,7 +2,7 @@
 
 Linux sharing is off until an administrator approves a network on each machine. These rules apply to GTK, the Qt interface and direct launches of `deskflow-core`. They also apply to encrypted sessions. The Linux controls require [Landlock ABI 4 or newer](https://docs.kernel.org/userspace-api/landlock.html), [seccomp filtering](https://man7.org/linux/man-pages/man2/seccomp.2.html) and access to `/proc/self/fd`. The application refuses normal startup if it cannot establish kernel isolation. The exact commands `--help` and `--version` can print metadata without starting sharing.
 
-**Upgrading from an older build?** Install the current system package and [pair both machines again](LinuxHardening.md). Linux now requires administrator approval for new peer identities and added permissions. User-owned pairing files are ignored.
+**Upgrading from an older build?** Install the current system package and [pair both machines again](LinuxHardening.md). Linux requires administrator approval to start a sharing session, trust new peer identities and add permissions. User-owned pairing files are ignored.
 
 ## Set up two computers in GTK
 
@@ -13,7 +13,7 @@ Start Deskflow on both computers. **Network Setup** opens automatically when the
 3. Enter the address shown on the **other** computer. Your own address stays visible below the entry. The server accepts connections from the client addresses you list. The client connects to the listed server addresses. Use commas for multiple computers.
 4. Review the role, local address, interface, port and each peer. **Authorize** opens the system’s administrator prompt. Check the request before approving it. GTK never asks you to type a password into Deskflow.
 5. After **Deskflow policy saved**, review **Firewall not checked**. Select **Quit Deskflow** and reopen it from the desktop on both computers. A fresh launch starts the restricted socket helper with the approved policy. The client’s server address is filled in automatically.
-6. On the server, add the client’s exact Deskflow computer name in **Screen layout**. Choose **Start Sharing** on the server and **Connect** on the client. Verify both pairing codes on the actual computers before granting keyboard or clipboard permissions.
+6. On the server, add the client’s exact Deskflow computer name in **Screen layout**. Choose **Start Sharing** on the server and **Connect** on the client. Approve local identity use for the role and addresses you selected. Verify both pairing codes on the actual computers before granting keyboard or clipboard permissions.
 
 The wizard sets up one role at a time. **Replace current policy** replaces the entire per-user file, including rules for the other role and any comments. For a machine that needs to act in both roles, use the manual procedure below. Keep addresses stable, for example with DHCP reservations.
 
@@ -32,7 +32,7 @@ If both firewalls already permit this traffic, check **View Log** on the client 
 
 The Linux system package installs a small [Polkit](https://polkit.pages.freedesktop.org/polkit/polkit.8.html) service on the system D-Bus. It authenticates each change for an active local session. The service identifies the caller from the bus, validates the interface and peers again, and atomically installs a root-owned policy. A [file access control list](https://man7.org/linux/man-pages/man5/acl.5.html) gives the calling user read access. The owning group and other users have no access. The network wizard does not grant pairing permissions or change firewall rules. A separate action in the same service manages [pairing and permission changes](LinuxHardening.md).
 
-If authorization is unavailable, make sure the system package, Polkit daemon and desktop authentication agent are installed and running. Running a build from a source directory alone does not install the service. A filesystem without POSIX ACL support, an unsafe file, or an unreadable existing policy requires administrator attention. Do not run the GUI as root.
+If authorization is unavailable, make sure the system package, Polkit daemon and desktop authentication agent are installed and running. Use the installed core. Manual network configuration still requires the [identity service and authorization](LinuxHardening.md). A filesystem without POSIX ACL support, an unsafe file, or an unreadable existing policy requires administrator attention. Do not run the GUI as root.
 
 ## Manual setup for administrators
 

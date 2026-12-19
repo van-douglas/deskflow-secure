@@ -7,6 +7,13 @@
 
 #include "SecureUtilsTests.h"
 
+#ifdef Q_OS_LINUX
+#include "net/IdentityProvider.h"
+#include <QScopeGuard>
+#include <sys/socket.h>
+#include <thread>
+#include <unistd.h>
+#endif
 #include "net/PeerTrust.h"
 #include "net/SecureUtils.h"
 #include <openssl/err.h>
@@ -85,6 +92,10 @@ void SecureUtilsTests::privateKeyPermissions()
 void SecureUtilsTests::handshake_data()
 {
   QTest::addColumn<QString>("scenario");
+#ifdef Q_OS_LINUX
+  QTest::newRow("service") << QStringLiteral("service");
+  QTest::newRow("disconnected") << QStringLiteral("disconnected");
+#endif
   for (auto scenario : {"hybrid", "no-client-cert", "classical", "tls12", "expired", "future"}) {
     QTest::newRow(scenario) << QString::fromLatin1(scenario);
   }
@@ -99,6 +110,21 @@ void SecureUtilsTests::handshake()
   using Context = std::unique_ptr<SSL_CTX, decltype(&SSL_CTX_free)>;
   Context client(SSL_CTX_new(TLS_client_method()), SSL_CTX_free);
   Context server(SSL_CTX_new(TLS_server_method()), SSL_CTX_free);
+#ifdef Q_OS_LINUX
+  Context signer(nullptr, SSL_CTX_free);
+  int channel[2]{-1, -1};
+  std::jthread worker;
+  const auto cleanup = qScopeGuard([&] {
+    if (channel[0] >= 0) {
+      shutdown(channel[0], SHUT_RDWR);
+      close(channel[0]);
+    }
+    if (worker.joinable())
+      worker.join();
+    if (channel[1] >= 0)
+      close(channel[1]);
+  });
+#endif
   for (auto *ctx : {client.get(), server.get()}) {
     QVERIFY(configureTls(ctx));
     if (scenario == "no-client-cert" && ctx == client.get()) {
@@ -107,6 +133,39 @@ void SecureUtilsTests::handshake()
     QFile file(dir.filePath(ctx == client.get() ? "client.pem" : "server.pem"));
     generatePemSelfSignedCert(file.fileName(), KeyStorage::OwnerOnlyFile);
     QVERIFY(file.open(QFile::ReadOnly));
+#ifdef Q_OS_LINUX
+    if (ctx == server.get() && (scenario == "service" || scenario == "disconnected")) {
+      signer.reset(SSL_CTX_new(TLS_method()));
+      QVERIFY(loadPemCertificate(signer.get(), file));
+      QCOMPARE(socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, channel), 0);
+      QVERIFY(identity::attach(ctx, SSL_CTX_get0_certificate(signer.get()), channel[0]));
+      auto *opaque = SSL_CTX_get0_privatekey(ctx);
+      unsigned char output[64];
+      size_t length = sizeof(output);
+      QCOMPARE(EVP_PKEY_get_raw_private_key(opaque, output, &length), 0);
+      OSSL_PARAM *params = nullptr;
+      QCOMPARE(EVP_PKEY_todata(opaque, EVP_PKEY_KEYPAIR, &params), 0);
+      QVERIFY(!params);
+      if (scenario == "disconnected") {
+        shutdown(channel[1], SHUT_RDWR);
+        continue;
+      }
+      worker = std::jthread([&] {
+        const auto finish = qScopeGuard([&] { shutdown(channel[1], SHUT_RDWR); });
+        unsigned char message[160], signature[64];
+        const auto count = recv(channel[1], message, sizeof(message), MSG_TRUNC);
+        if (count <= 0 || count > static_cast<ssize_t>(sizeof(message)))
+          return;
+        size_t size = sizeof(signature);
+        auto *md = EVP_MD_CTX_new();
+        if (md && EVP_DigestSignInit(md, nullptr, nullptr, nullptr, SSL_CTX_get0_privatekey(signer.get())) == 1 &&
+            EVP_DigestSign(md, signature, &size, message, count) == 1)
+          send(channel[1], signature, size, MSG_NOSIGNAL);
+        EVP_MD_CTX_free(md);
+      });
+      continue;
+    }
+#endif
     QVERIFY(loadPemCertificate(ctx, file));
     QVERIFY(EVP_PKEY_is_a(SSL_CTX_get0_privatekey(ctx), "ED25519"));
   }
@@ -152,7 +211,7 @@ void SecureUtilsTests::handshake()
       break;
     }
   }
-  if (scenario != "hybrid") {
+  if (scenario != "hybrid" && scenario != "service") {
     QVERIFY(failed);
     return;
   }
@@ -208,6 +267,7 @@ void SecureUtilsTests::pairAndRevoke()
   QVERIFY(db.peers().isEmpty());
 }
 
+#ifndef Q_OS_LINUX
 void SecureUtilsTests::systemIdentity()
 {
   if (!qEnvironmentVariableIsSet("DESKFLOW_TEST_ISOLATED_KEYRING")) {
@@ -224,5 +284,7 @@ void SecureUtilsTests::systemIdentity()
   std::unique_ptr<SSL_CTX, decltype(&SSL_CTX_free)> ctx(SSL_CTX_new(TLS_method()), SSL_CTX_free);
   QVERIFY(loadPemCertificate(ctx.get(), file));
 }
+
+#endif
 
 QTEST_MAIN(SecureUtilsTests)

@@ -36,8 +36,6 @@ add_library(net STATIC
   NetworkAddress.h
   SecureListenSocket.cpp
   SecureListenSocket.h
-  IdentityStore.cpp
-  IdentityStore.h
   PairingStore.cpp
   SecureSocket.cpp
   SecureSocket.h
@@ -45,7 +43,6 @@ add_library(net STATIC
   SocketException.h
   SocketMultiplexer.cpp
   SocketMultiplexer.h
-  SecureUtils.cpp
   SecureUtils.h
   SslLogger.cpp
   SslLogger.h
@@ -71,11 +68,26 @@ if(WIN32)
   )
 endif()
 
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  # The private PEM implementation is linked only into the isolated signer
+  # and synthetic test fixtures, never into the Linux desktop or core.
+  # Share certificate validation without bringing the socket stack or the
+  # desktop IPC client into the service that holds the key.
+  add_library(tls-utils STATIC SecureUtils.cpp)
+  target_link_libraries(tls-utils PUBLIC common OpenSSL::SSL OpenSSL::Crypto)
+  add_library(identity-pem STATIC PemIdentity.cpp)
+  target_link_libraries(identity-pem PUBLIC tls-utils)
+  target_sources(net PRIVATE IdentityProvider.cpp LinuxIdentity.cpp)
+  target_link_libraries(net PUBLIC tls-utils PRIVATE Qt6::DBus)
+else()
+  target_sources(net PRIVATE IdentityStore.cpp LocalCertificate.cpp PemIdentity.cpp SecureUtils.cpp)
+endif()
+
 if(APPLE)
   target_link_libraries(net PRIVATE "-framework Security" "-framework CoreFoundation")
 elseif(WIN32)
   target_link_libraries(net PRIVATE Advapi32)
-else()
+elseif(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
   find_package(PkgConfig REQUIRED)
   pkg_check_modules(SECRET IMPORTED_TARGET libsecret-1)
   if(SECRET_FOUND)

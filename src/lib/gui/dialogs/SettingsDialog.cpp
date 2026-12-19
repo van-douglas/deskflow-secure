@@ -7,6 +7,9 @@
  */
 
 #include "SettingsDialog.h"
+#ifdef Q_OS_LINUX
+#include "net/LinuxIdentity.h"
+#endif
 #include "common/LogLevel.h"
 #include "common/PlatformInfo.h"
 #include "ui_SettingsDialog.h"
@@ -142,10 +145,14 @@ void SettingsDialog::initConnections() const
 
 void SettingsDialog::regenCertificates()
 {
+#ifdef Q_OS_LINUX
+  const auto previous = deskflow::identity::fingerprint();
+#else
   if (ui->lineTlsCertPath->text() != Settings::value(Settings::Security::Certificate).toString()) {
     QMessageBox::warning(this, tr("Certificate"), tr("Save the new certificate path before regenerating."));
     return;
   }
+#endif
   if (QMessageBox::question(
           this, tr("Replace identity"),
           tr("Replace this certificate now? Other machines must forget this identity and pair again."),
@@ -153,6 +160,19 @@ void SettingsDialog::regenCertificates()
       ) != QMessageBox::Yes) {
     return;
   }
+#ifdef Q_OS_LINUX
+  ui->btnTlsRegenCert->setEnabled(false);
+  deskflow::identity::replace(this, previous, [this](bool success) {
+    ui->btnTlsRegenCert->setEnabled(true);
+    updateCertificateStatus({});
+    if (success)
+      Q_EMIT identityChanged();
+    else
+      QMessageBox::warning(
+          this, tr("Certificate"), tr("Check the system identity service and administrator approval.")
+      );
+  });
+#else
   if (!TlsUtility::generateCertificate()) {
     QMessageBox::warning(
         this, tr("Certificate"), tr("Check the certificate path and unlock the system credential store.")
@@ -161,6 +181,7 @@ void SettingsDialog::regenCertificates()
   }
   updateCertificateStatus(ui->lineTlsCertPath->text());
   Q_EMIT identityChanged();
+#endif
 }
 
 void SettingsDialog::revokePeer()
@@ -344,6 +365,11 @@ void SettingsDialog::updateTlsControls()
   const auto certificate = Settings::value(Settings::Security::Certificate).toString();
   updateCertificateStatus(certificate);
   ui->lineTlsCertPath->setText(certificate);
+#ifdef Q_OS_LINUX
+  ui->lineTlsCertPath->hide();
+  ui->btnTlsCertPath->hide();
+  ui->lblTlsCert->setText(tr("System identity"));
+#endif
 
   ui->groupSecurity->setEnabled(Settings::isWritable());
 }

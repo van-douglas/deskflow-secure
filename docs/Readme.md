@@ -6,7 +6,7 @@ Deskflow is a free and open source keyboard and mouse sharing app. Use the keybo
 
 ## Using the GTK interface
 
-On Linux and BSD you can [build Deskflow with GTK 4](dev/build.md#gtk-on-linux-and-bsd). On Linux, the [Network Setup wizard](LinuxNetwork.md) opens on first launch. Run it on both computers to approve the connection, then quit and reopen Deskflow.
+On Linux and BSD you can [build Deskflow with GTK 4](dev/build.md#gtk-on-linux-and-bsd). On Linux, the [Network Setup wizard](LinuxNetwork.md) opens on first launch. Install the complete package and run the wizard on both computers, then quit and reopen Deskflow. Each new sharing session requires [system approval to use the local identity](LinuxHardening.md).
 
 1. Choose **Server** on the computer with the keyboard and mouse. Open **Screen layout**, choose an empty position beside this computer and enter the client's exact Deskflow name. Save the layout and select **Start Sharing**.
 2. Choose **Client** on the other computer. Enter the server address and select **Connect**.

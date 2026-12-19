@@ -20,7 +20,7 @@ depends=(
   libglvnd
   libice
   libportal
-  libsecret
+  systemd
   libseccomp
   libsm
   libstdc++
@@ -34,6 +34,8 @@ depends=(
   libxrandr
   libxtst
   'openssl>=3.5'
+  libssl.so
+  libcrypto.so
   qt6-base
   @GUI_PACKAGES@
 )

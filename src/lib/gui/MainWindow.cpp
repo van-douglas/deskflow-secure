@@ -152,8 +152,12 @@ MainWindow::MainWindow()
   if (!generateCertificate()) {
     QMessageBox::warning(
         this, tr("Ed25519 identity required"),
+#ifdef Q_OS_LINUX
+        tr("Check the Deskflow system identity service. Replace an expired identity in Settings and pair again.")
+#else
         tr("Check the system credential store and certificate path. For a legacy or expired certificate, "
            "back it up and regenerate it in Settings, then pair again.")
+#endif
     );
   }
 
@@ -375,6 +379,11 @@ void MainWindow::coreProcessError(CoreProcess::Error error)
   if (error == CoreProcess::Error::AddressMissing) {
     QMessageBox::warning(
         this, tr("Address missing"), tr("Please enter the hostname or IP address of the other computer.")
+    );
+  } else if (error == CoreProcess::Error::IdentityUnavailable) {
+    QMessageBox::warning(
+        this, tr("Identity approval failed"),
+        tr("Use the installed package and check Polkit, the network policy and the Deskflow identity service.")
     );
   } else if (error == CoreProcess::Error::StartFailed) {
     show();
@@ -893,9 +902,12 @@ void MainWindow::handlePeerFingerprint(const QString &fingerprint, quint64 gener
           else if (!isClient)
             m_pairingDeclined.start();
           QMessageBox::warning(this, tr("Pairing failed"), error);
-        } else if (isClient && m_coreProcess.isCurrentIpcSession(generation)) {
+        }
+#ifndef Q_OS_LINUX
+        else if (isClient && m_coreProcess.isCurrentIpcSession(generation)) {
           m_coreProcess.restart();
         }
+#endif
       }
   );
 }
@@ -1223,11 +1235,12 @@ void MainWindow::setHostName()
 bool MainWindow::generateCertificate()
 {
   m_fingerprint = {};
+#ifndef Q_OS_LINUX
   const auto certificate = Settings::value(Settings::Security::Certificate).toString();
   if (!QFile::exists(certificate) && !TlsUtility::generateCertificate()) {
     return false;
   }
-
+#endif
   m_fingerprint = {QCryptographicHash::Sha256, TlsUtility::certFingerprint()};
   updateFingerprintButton();
   return m_fingerprint.isValid();

@@ -122,7 +122,7 @@ This section contains options used by the application logging it will begin with
 
 ### Security
 
-The `[security]` section accepts `certificate`, the path to the local Ed25519 certificate. The GUI stores the corresponding private key in the system credential store. Mutual TLS 1.3 and certificate pinning are mandatory. The former `tlsEnabled`, `checkPeerFingerprints` and `keySize` settings no longer change transport policy and can be removed during settings cleanup.
+Linux ignores `[security] certificate` and uses the [system identity service](LinuxHardening.md). On other platforms this setting specifies the local Ed25519 certificate path. The GUI stores the corresponding private key in the system credential store. Mutual TLS 1.3 and certificate pinning are mandatory. The former `tlsEnabled`, `checkPeerFingerprints` and `keySize` settings no longer change transport policy and can be removed during settings cleanup.
 
 See [machine pairing](../security/transport-hardening.md) for upgrade, access controls and revocation.
 

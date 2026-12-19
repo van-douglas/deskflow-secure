@@ -42,7 +42,9 @@ if(UNIX)
 endif()
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-  target_sources(SecureSocketTests PRIVATE TestPairings.cpp)
+  target_sources(SecureSocketTests PRIVATE TestPairings.cpp ${CMAKE_SOURCE_DIR}/src/lib/net/LocalCertificate.cpp)
+  target_link_libraries(SecureSocketTests identity-pem)
+  target_link_libraries(SecureUtilsTests identity-pem)
   create_test(
     NAME LinuxNetworkTests
     DEPENDS common

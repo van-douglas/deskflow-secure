@@ -171,8 +171,14 @@ void CoreProcess::onProcessFinished(int exitCode, QProcess::ExitStatus)
     m_retryTimer.stop();
   }
 
+  if (m_coreIpcClient && !m_coreIpcClient->isConnected())
+    m_coreIpcClient->disconnectFromServer();
   if (exitCode != s_exitSuccess) {
     setProcessState(Stopped);
+    if (exitCode == s_exitIdentity) {
+      Q_EMIT error(Error::IdentityUnavailable);
+      return;
+    }
     if (exitCode == s_exitDuplicate) {
       checkExistingProcess();
       return;

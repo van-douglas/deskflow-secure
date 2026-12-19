@@ -14,7 +14,9 @@ private Q_SLOTS:
   void handshake_data();
   void handshake();
   void pairAndRevoke();
+#ifndef Q_OS_LINUX
   void systemIdentity();
+#endif
   void checkHex();
   void checkArt();
 };

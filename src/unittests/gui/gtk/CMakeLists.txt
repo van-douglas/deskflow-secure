@@ -9,7 +9,9 @@ create_test(
 )
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-  target_sources(GtkTests PRIVATE ../../net/TestPairings.cpp ${CMAKE_SOURCE_DIR}/src/lib/gui/LocalPairings.cpp)
+  target_sources(GtkTests PRIVATE ../../net/TestPairings.cpp ${CMAKE_SOURCE_DIR}/src/lib/gui/LocalPairings.cpp
+                 ${CMAKE_SOURCE_DIR}/src/lib/gui/TlsUtility.cpp)
+  target_link_libraries(GtkTests identity-pem)
 endif()
 
 # Use the real IPC server without starting input capture on a developer's desktop.

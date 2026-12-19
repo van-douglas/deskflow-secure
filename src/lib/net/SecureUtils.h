@@ -27,6 +27,8 @@ QString formatSSLFingerprintColumns(const QByteArray &fingerprint);
 
 Fingerprint sslCertFingerprint(const X509 *cert, QCryptographicHash::Algorithm type);
 
+bool loadLocalCertificate(SSL_CTX *context, const QString &filename);
+
 bool loadPemCertificate(SSL_CTX *context, QFile &file);
 
 bool configureTls(SSL_CTX *context);

@@ -51,6 +51,7 @@ add_subdirectory(deskflow-core)
 add_subdirectory(deskflow-daemon) #Only used on windows
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   add_subdirectory(deskflow-network-setup)
+  add_subdirectory(deskflow-identity)
 endif()
 if(BUILD_GTK_GUI)
   add_subdirectory(deskflow-gtk)

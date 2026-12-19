@@ -40,8 +40,8 @@ configure_file(
 
 set(CPACK_DEBIAN_PACKAGE_SECTION "utils")
 set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
-set(CPACK_DEBIAN_PACKAGE_DEPENDS "polkitd")
-set(CPACK_RPM_PACKAGE_REQUIRES "polkit")
+set(CPACK_DEBIAN_PACKAGE_DEPENDS "polkitd, systemd")
+set(CPACK_RPM_PACKAGE_REQUIRES "polkit, systemd")
 if(NOT BUILD_GTK_GUI)
   set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "qt6-svg-plugins")
 endif()

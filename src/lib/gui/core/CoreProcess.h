@@ -35,6 +35,7 @@ public:
   enum class Error
   {
     AddressMissing,
+    IdentityUnavailable,
     StartFailed
   };
 

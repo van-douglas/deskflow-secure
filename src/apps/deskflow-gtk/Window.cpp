@@ -397,7 +397,19 @@ void Window::bindCore()
     if (!Settings::value(Settings::Gui::IgnoreMissingKeyboardLayouts).toBool())
       alert(m_window, "Keyboard layouts missing", "Install these layouts to match the other computer.\n" + layouts);
   });
-  connect(&m_core, &CoreProcess::error, this, [this](CoreProcess::Error) {
+  connect(&m_core, &CoreProcess::error, this, [this](CoreProcess::Error error) {
+    if (m_quitting)
+      return;
+    if (error == CoreProcess::Error::IdentityUnavailable) {
+      m_notice = "The system did not authorize this sharing session.";
+      update();
+      alert(
+          m_window, "Identity approval failed",
+          "Run the installed Deskflow package and approve the system prompt. "
+          "If no prompt appears, check Polkit, Network Setup and the Deskflow identity service."
+      );
+      return;
+    }
     alert(m_window, "Could not start sharing", "Check the server configuration and the deskflow-core installation.");
   });
 }

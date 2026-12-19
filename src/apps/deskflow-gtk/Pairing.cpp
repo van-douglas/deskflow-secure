@@ -7,6 +7,9 @@
 #include "gui/PairingRequest.h"
 #include "gui/TlsUtility.h"
 #include "net/SecureUtils.h"
+#ifdef Q_OS_LINUX
+#include "net/LinuxIdentity.h"
+#endif
 
 namespace deskflow::gtk {
 
@@ -119,9 +122,12 @@ void Window::pair(const QString &message, quint64 generation)
               m_core.stop(Settings::Desktop);
             }
             alert(m_window, "Pairing failed", error);
-          } else if (!clients && m_core.isCurrentIpcSession(generation)) {
+          }
+#ifndef Q_OS_LINUX
+          else if (!clients && m_core.isCurrentIpcSession(generation)) {
             restartIfRunning();
           }
+#endif
         });
       }
   );
@@ -130,17 +136,24 @@ void Window::pair(const QString &message, quint64 generation)
 
 bool Window::ensureIdentity()
 {
+#ifndef Q_OS_LINUX
   const auto path = Settings::value(Settings::Security::Certificate).toString();
   if (!QFile::exists(path))
     gui::TlsUtility::generateCertificate();
+#endif
   m_fingerprint = gui::TlsUtility::certFingerprint();
   update();
   if (!m_fingerprint.isEmpty())
     return true;
   alert(
       m_window, "Ed25519 identity required",
+#ifdef Q_OS_LINUX
+      "Check that the matching Deskflow system package and identity service are installed. "
+      "Replace an expired identity in Identity and Pairings."
+#else
       "Unlock the system credential store and check the certificate path in Preferences. Back up an expired or legacy "
       "certificate before replacing it in Identity and Pairings."
+#endif
   );
   return false;
 }
@@ -244,12 +257,37 @@ void Window::identity()
     verificationCode(form.body, m_fingerprint);
     fingerprint(form.body, "This computer’s SHA-256 fingerprint", m_fingerprint);
   }
+#ifdef Q_OS_LINUX
+  // Even a missing fingerprint can indicate an expired key. Never replace silently.
+  constexpr bool exists = true;
+  label(
+      form.body,
+      "The system identity service keeps the private key. Starting a sharing session requires administrator approval.",
+      "dim-label"
+  );
+#else
   const bool exists = QFile::exists(Settings::value(Settings::Security::Certificate).toString());
+#endif
   auto *generate = gtk_button_new_with_label(exists ? "Replace Certificate…" : "Create Certificate");
   gtk_widget_set_halign(generate, GTK_ALIGN_CENTER);
   gtk_widget_set_sensitive(generate, !busy() && Settings::isWritable());
   gtk_box_append(GTK_BOX(form.body), generate);
-  on(generate, "clicked", [this, exists, form] {
+  on(generate, "clicked", [=, this] {
+#ifdef Q_OS_LINUX
+    auto create = [this, form, previous = m_fingerprint] {
+      adw_dialog_close(form.dialog);
+      deskflow::identity::replace(this, previous, [this](bool success) {
+        if (m_quitting)
+          return;
+        refreshSettings();
+        if (!success)
+          alert(
+              m_window, "Cannot replace identity",
+              "Check the identity service and administrator approval, then review the current fingerprint."
+          );
+      });
+    };
+#else
     auto create = [this, form] {
       if (!gui::TlsUtility::generateCertificate()) {
         alert(
@@ -260,6 +298,7 @@ void Window::identity()
       refreshSettings();
       adw_dialog_close(form.dialog);
     };
+#endif
     if (exists)
       confirm(
           m_window, "Replace this certificate?", "Other computers must forget this identity and pair again.", "Replace",
